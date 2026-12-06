@@ -4,6 +4,17 @@ import asyncpg
 
 _POOL = None
 
+PERSISTED_KEYS = (
+    "rooms",
+    "agents",
+    "tasks",
+    "brain",
+    "team_messages",
+    "proposals",
+    "revenue_entries",
+    "portfolio_apps",
+)
+
 
 async def init_db():
   global _POOL
@@ -24,19 +35,17 @@ async def init_db():
   print("✅ Connected to Neon PostgreSQL persistence.")
 
 
-async def save_state_snapshot(
-    rooms: dict, agents: dict, tasks: list, brain: dict
-):
+async def save_state_snapshot(state_bundle: dict):
   if not _POOL:
     return
   try:
     async with _POOL.acquire() as conn:
-      for k, v in [
-          ("rooms", rooms),
-          ("agents", agents),
-          ("tasks", tasks[:50]),
-          ("brain", brain),
-      ]:
+      for k in PERSISTED_KEYS:
+        if k not in state_bundle:
+          continue
+        val = state_bundle[k]
+        if isinstance(val, list):
+          val = val[:80]
         await conn.execute(
             """
                     INSERT INTO hq_kv_store (key, value, updated_at)
@@ -45,7 +54,7 @@ async def save_state_snapshot(
                     DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();
                     """,
             k,
-            json.dumps(v),
+            json.dumps(val),
         )
   except Exception as e:
     print(f"⚠️ Neon save error: {e}")

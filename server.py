@@ -10,25 +10,32 @@ from backend.notifier import send_iphone_alert
 from backend.office_state import (
     AGENTS,
     BRAIN_STATE,
+    PORTFOLIO_APPS,
+    PROPOSALS,
+    REVENUE_ENTRIES,
     ROOMS,
     TASKS,
+    TEAM_MESSAGES,
+    add_portfolio_app,
+    add_revenue_entry,
     apply_agent_event,
+    create_agent_proposal,
+    create_or_update_agent,
+    delete_agent,
+    get_full_state_bundle,
+    post_team_message,
+    resolve_proposal,
+    run_autonomous_cycle,
     spawn_subagents,
 )
 
 CONNECTED_CLIENTS = set()
 
-# Maps each department to its GitHub repo and workflow dispatch event
 DEPARTMENT_DISPATCH = {
     "cliporbit": {
         "repo_env": "CLIPORBIT_REPO",
         "default_repo": "Dee2310/cliporbit-agents",
         "event": "run_cliporbit_batch",
-    },
-    "social": {
-        "repo_env": "CLIPORBIT_REPO",
-        "default_repo": "Dee2310/cliporbit-agents",
-        "event": "approve_youtube_upload",
     },
     "paystack": {
         "repo_env": "PAYSTACK_REPO",
@@ -82,6 +89,16 @@ async def broadcast(payload: dict):
     )
 
 
+async def persist_and_sync(message: str = ""):
+  bundle = get_full_state_bundle()
+  asyncio.create_task(save_state_snapshot(bundle))
+  await broadcast({
+      "type": "FULL_SYNC",
+      **bundle,
+      "message": message,
+  })
+
+
 async def trigger_github_dispatch(
     repo: str, event_type: str, client_payload: dict
 ) -> tuple[bool, str]:
@@ -112,27 +129,145 @@ async def index_handler(request):
 async def webhook_handler(request):
   if not verify_api_key(request):
     return web.json_response({"error": "Unauthorized API key"}, status=401)
-
   try:
     data = await request.json()
   except Exception:
     return web.json_response({"error": "Invalid JSON"}, status=400)
 
   event_payload = apply_agent_event(data)
-  asyncio.create_task(
-      save_state_snapshot(ROOMS, AGENTS, TASKS, BRAIN_STATE)
-  )
+  asyncio.create_task(save_state_snapshot(get_full_state_bundle()))
 
   if data.get("needs_approval"):
     asyncio.create_task(
         send_iphone_alert(
             data.get("task", "New Task Ready"),
             data.get("message", "Tap to review & approve in Agent HQ."),
+            category="Approval Needed",
+        )
+    )
+  elif data.get("proposal"):
+    asyncio.create_task(
+        send_iphone_alert(
+            f"Team Proposal: {data['proposal'].get('agent_name', 'New Agent')}",
+            data["proposal"].get("reason", "Review hiring/upgrade request in HQ."),
+            category="Team Expansion Proposal",
         )
     )
 
   await broadcast(event_payload)
   return web.json_response({"status": "ok"})
+
+
+async def agent_upsert_handler(request):
+  """Create or update an agent directly from the Agent HQ UI without editing code."""
+  if not verify_pin(request):
+    return web.json_response({"error": "Invalid HQ PIN"}, status=403)
+  data = await request.json()
+  agent_id = request.match_info.get("agent_id") or data.get("id")
+  agent = create_or_update_agent(data, agent_id=agent_id)
+  await persist_and_sync(f"Saved agent: {agent['name']}")
+  return web.json_response({"status": "ok", "agent": agent})
+
+
+async def agent_delete_handler(request):
+  if not verify_pin(request):
+    return web.json_response({"error": "Invalid HQ PIN"}, status=403)
+  agent_id = request.match_info.get("agent_id", "")
+  if not delete_agent(agent_id):
+    return web.json_response({"error": "Agent not found"}, status=404)
+  await persist_and_sync("Removed agent from HQ")
+  return web.json_response({"status": "ok"})
+
+
+async def proposal_resolve_handler(request):
+  if not verify_pin(request):
+    return web.json_response({"error": "Invalid HQ PIN"}, status=403)
+  data = await request.json()
+  prop = resolve_proposal(
+      data.get("proposal_id", ""), bool(data.get("approve", True))
+  )
+  if not prop:
+    return web.json_response({"error": "Proposal not found"}, status=404)
+  await persist_and_sync(
+      f"{'Approved' if prop['status'] == 'approved' else 'Declined'}:"
+      f" {prop['agent_name']}"
+  )
+  return web.json_response({"status": "ok", "proposal": prop})
+
+
+async def revenue_create_handler(request):
+  if not verify_pin(request):
+    return web.json_response({"error": "Invalid HQ PIN"}, status=403)
+  data = await request.json()
+  if not data.get("client_or_source") or float(data.get("amount_usd", 0)) <= 0:
+    return web.json_response(
+        {"error": "Enter client/source and positive USD amount"}, status=400
+    )
+  entry = add_revenue_entry(data)
+  asyncio.create_task(
+      send_iphone_alert(
+          f"Revenue Logged: +${entry['amount_usd']:,.2f}",
+          f"{entry['client_or_source']} ({entry['status'].upper()})",
+          category="$10,000 Goal Tracker",
+      )
+  )
+  await persist_and_sync(f"Logged +${entry['amount_usd']:,.2f}")
+  return web.json_response({"status": "ok", "entry": entry})
+
+
+async def portfolio_create_handler(request):
+  if not verify_pin(request):
+    return web.json_response({"error": "Invalid HQ PIN"}, status=403)
+  data = await request.json()
+  if not data.get("name") or not data.get("problem_solved"):
+    return web.json_response(
+        {"error": "App name and problem solved are required"}, status=400
+    )
+  item = add_portfolio_app(data)
+  await persist_and_sync(f"Portfolio updated: {item['name']}")
+  return web.json_response({"status": "ok", "app": item})
+
+
+async def team_message_handler(request):
+  if not verify_pin(request):
+    return web.json_response({"error": "Invalid HQ PIN"}, status=403)
+  data = await request.json()
+  text = (data.get("text") or "").strip()
+  if not text:
+    return web.json_response({"error": "Message cannot be empty"}, status=400)
+  msg = post_team_message(
+      sender="Dee (CEO)",
+      recipient=data.get("recipient", "All Agents"),
+      text=text,
+      kind="directive",
+      room=data.get("room", "analytics"),
+  )
+  await persist_and_sync("Directive posted to team channel")
+  return web.json_response({"status": "ok", "msg": msg})
+
+
+async def autonomous_pulse_handler(request):
+  """Called on schedule or manually to keep all agents busy, run handoffs, and alert Dee's phone."""
+  cycle = run_autonomous_cycle()
+  for room_key in cycle["dispatched_rooms"]:
+    route = DEPARTMENT_DISPATCH.get(room_key)
+    if route:
+      repo = os.environ.get(route["repo_env"], route["default_repo"])
+      await trigger_github_dispatch(
+          repo, route["event"], {"source": "autonomous_pulse"}
+      )
+
+  if cycle["alerts"]:
+    asyncio.create_task(
+        send_iphone_alert(
+            f"Team Update ({len(cycle['alerts'])} actions)",
+            "\n".join(f"• {a}" for a in cycle["alerts"][:4]),
+            category="Autonomous Ops Pulse",
+        )
+    )
+
+  await persist_and_sync("Autonomous cycle executed")
+  return web.json_response({"status": "ok", **cycle})
 
 
 async def command_handler(request):
@@ -141,29 +276,27 @@ async def command_handler(request):
         {"error": "Invalid HQ PIN — tap the lock icon to enter your PIN."},
         status=403,
     )
-
   try:
     data = await request.json()
   except Exception:
     return web.json_response({"error": "Invalid JSON"}, status=400)
 
   prompt = data.get("prompt", "").strip()
-  target = data.get("room", "cliporbit")  # Can be a room_id or "agent:<id>"
+  target = data.get("room", "dev")
   if not prompt:
     return web.json_response({"error": "Enter a command first."}, status=400)
 
-  # Check if user targeted a specific live agent (e.g. "agent:hunter_agent")
   target_agent = None
   if target.startswith("agent:"):
     ag_id = target.split(":", 1)[1]
     target_agent = AGENTS.get(ag_id)
-    room_id = target_agent["room"] if target_agent else "cliporbit"
+    room_id = target_agent["room"] if target_agent else "dev"
   else:
-    room_id = target if target in ROOMS else "cliporbit"
+    room_id = target if target in ROOMS else "dev"
 
   if target_agent:
     target_agent["state"] = "working"
-    target_agent["progress"] = 5
+    target_agent["progress"] = 10
     target_agent["task"] = prompt
     TASKS.insert(
         0,
@@ -173,24 +306,23 @@ async def command_handler(request):
             "room": room_id,
             "agent": target_agent["name"],
             "status": "running",
-            "progress": 5,
+            "progress": 10,
         },
     )
-    spawn_payload = {
-        "type": "AGENT_UPDATE",
-        "agent": target_agent,
-        "room": ROOMS[room_id],
-        "tasks": TASKS[:25],
-        "brain": BRAIN_STATE,
-    }
+    post_team_message(
+        sender="Dee (CEO)",
+        recipient=target_agent["name"],
+        text=f"Direct order: {prompt}",
+        kind="directive",
+        room=room_id,
+    )
     actor_label = target_agent["name"]
   else:
-    spawn_payload = spawn_subagents(room_id, prompt)
+    spawn_subagents(room_id, prompt)
     actor_label = ROOMS[room_id]["name"]
 
-  # Trigger real GitHub Actions repository_dispatch
   route = DEPARTMENT_DISPATCH.get(room_id)
-  dispatch_note = "Queued locally"
+  dispatch_note = "Queued in live workspace"
   triggered = False
   if route:
     repo = os.environ.get(route["repo_env"], route["default_repo"])
@@ -215,11 +347,7 @@ async def command_handler(request):
       },
   )
 
-  asyncio.create_task(
-      save_state_snapshot(ROOMS, AGENTS, TASKS, BRAIN_STATE)
-  )
-  await broadcast(spawn_payload)
-
+  await persist_and_sync(f"Sent to {actor_label}")
   return web.json_response({
       "status": "ok",
       "triggered": triggered,
@@ -238,7 +366,7 @@ async def approve_task_handler(request):
   if not target_task:
     return web.json_response({"error": "Task not found"}, status=404)
 
-  room_id = target_task.get("room", "social")
+  room_id = target_task.get("room", "cliporbit")
   route = DEPARTMENT_DISPATCH.get(
       room_id,
       {
@@ -251,7 +379,7 @@ async def approve_task_handler(request):
 
   triggered, status_msg = await trigger_github_dispatch(
       repo,
-      "approve_youtube_upload" if room_id in ("social", "cliporbit") else route["event"],
+      "approve_youtube_upload" if room_id == "cliporbit" else route["event"],
       {
           "task_id": target_task["id"],
           "title": target_task["title"],
@@ -261,7 +389,7 @@ async def approve_task_handler(request):
   )
 
   target_task["status"] = "running" if triggered else "waiting"
-  target_task["progress"] = 10 if triggered else 0
+  target_task["progress"] = 15 if triggered else 0
   target_task["time"] = "Dispatched"
 
   BRAIN_STATE["notes_count"] += 1
@@ -274,15 +402,7 @@ async def approve_task_handler(request):
       },
   )
 
-  asyncio.create_task(
-      save_state_snapshot(ROOMS, AGENTS, TASKS, BRAIN_STATE)
-  )
-  await broadcast({
-      "type": "TASKS_SYNC",
-      "tasks": TASKS,
-      "brain": BRAIN_STATE,
-      "message": status_msg,
-  })
+  await persist_and_sync(status_msg)
   return web.json_response(
       {"status": "ok", "triggered": triggered, "detail": status_msg}
   )
@@ -296,10 +416,7 @@ async def ws_handler(request):
     await ws.send_str(
         json.dumps({
             "type": "INITIAL_STATE",
-            "rooms": ROOMS,
-            "agents": AGENTS,
-            "brain": BRAIN_STATE,
-            "tasks": TASKS,
+            **get_full_state_bundle(),
             "pin_required": bool(os.environ.get("HQ_PIN")),
         })
     )
@@ -323,8 +440,17 @@ async def on_startup(app):
     TASKS.extend(saved["tasks"])
   if saved.get("brain"):
     BRAIN_STATE.update(saved["brain"])
+  if saved.get("team_messages"):
+    TEAM_MESSAGES.extend(saved["team_messages"])
+  if saved.get("proposals"):
+    PROPOSALS.extend(saved["proposals"])
+  if saved.get("revenue_entries"):
+    REVENUE_ENTRIES.extend(saved["revenue_entries"])
+  if saved.get("portfolio_apps"):
+    PORTFOLIO_APPS.extend(saved["portfolio_apps"])
   print(
-      f"📦 Restored {len(AGENTS)} live agents and {len(TASKS)} tasks from Neon."
+      f"📦 Restored {len(AGENTS)} live agents, {len(TASKS)} tasks, and"
+      f" {len(REVENUE_ENTRIES)} revenue logs from Neon."
   )
 
 
@@ -335,12 +461,20 @@ app.router.add_get("/ws", ws_handler)
 app.router.add_post("/api/event", webhook_handler)
 app.router.add_post("/api/command", command_handler)
 app.router.add_post("/api/tasks/approve", approve_task_handler)
+app.router.add_post("/api/agents", agent_upsert_handler)
+app.router.add_patch("/api/agents/{agent_id}", agent_upsert_handler)
+app.router.add_delete("/api/agents/{agent_id}", agent_delete_handler)
+app.router.add_post("/api/proposals/resolve", proposal_resolve_handler)
+app.router.add_post("/api/revenue", revenue_create_handler)
+app.router.add_post("/api/portfolio", portfolio_create_handler)
+app.router.add_post("/api/team/message", team_message_handler)
+app.router.add_post("/api/cron/pulse", autonomous_pulse_handler)
 app.router.add_static("/static/", path="static", name="static")
 
 if __name__ == "__main__":
   port = int(os.environ.get("PORT", 8000))
   local_ip = get_local_ip()
-  print("🏢 Agent HQ — Persistent Multi-Business Command Center LIVE!")
+  print("🧠 Agent HQ — Autonomous SaaS & Neural Command Center LIVE!")
   print(f"💻 Laptop URL: http://localhost:{port}")
   print(f"📱 iPhone URL: http://{local_ip}:{port}")
   web.run_app(app, host="0.0.0.0", port=port, print=None)

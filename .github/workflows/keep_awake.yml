@@ -1,13 +1,13 @@
-name: Keep Agent HQ Awake
+name: Keep Agent HQ Awake & Run Autonomous Pulse
 
 on:
   schedule:
-    - cron: "*/12 7-22 * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 jobs:
-  ping:
+  pulse:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Render Server
-        run: curl -s -m 60 https://cliporbit-mission-control.onrender.com/ > /dev/null || true
+      - name: Wake Render & Run Autonomous Agent Cycle
+        run: curl -s -m 60 -X POST https://cliporbit-mission-control.onrender.com/api/cron/pulse > /dev/null || true

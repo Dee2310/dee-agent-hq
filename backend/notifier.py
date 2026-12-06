@@ -2,8 +2,10 @@ import os
 import aiohttp
 
 
-async def send_iphone_alert(title: str, body: str):
-  """Sends instant push notification via Telegram Bot and/or ntfy.sh."""
+async def send_iphone_alert(
+    title: str, body: str, category: str = "Agent HQ Alert"
+):
+  """Sends instant push notification to Dee's phone via Telegram Bot and/or ntfy.sh."""
   hq_url = os.environ.get(
       "AGENT_HQ_URL", "https://cliporbit-mission-control.onrender.com"
   )
@@ -16,11 +18,11 @@ async def send_iphone_alert(title: str, body: str):
       url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
       payload = {
           "chat_id": tg_chat,
-          "text": f"🏢 *Agent HQ Approval Needed*\n*{title}*\n{body}\n\n👉 {hq_url}",
+          "text": f"🧠 *{category}*\n*{title}*\n{body}\n\n👉 {hq_url}",
           "parse_mode": "Markdown",
       }
       try:
-        await session.post(url, json=payload, timeout=5)
+        await session.post(url, json=payload, timeout=6)
       except Exception:
         pass
 
@@ -30,11 +32,11 @@ async def send_iphone_alert(title: str, body: str):
             f"https://ntfy.sh/{ntfy_topic}",
             data=f"{title}: {body}".encode("utf-8"),
             headers={
-                "Title": "Agent HQ Approval",
+                "Title": category,
                 "Priority": "high",
                 "Click": hq_url,
             },
-            timeout=5,
+            timeout=6,
         )
       except Exception:
         pass
