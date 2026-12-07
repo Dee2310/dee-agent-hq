@@ -1,5 +1,7 @@
+import math
 import time
 import uuid
+from backend.llm_worker import execute_agent_thought
 
 ROOMS = {
     "paystack": {
@@ -57,6 +59,17 @@ ROOMS = {
         "stats": {"today": 0, "running": 0, "turnaround": "—"},
         "tools": [],
     },
+    "athletics": {
+        "id": "athletics",
+        "name": "Athletics & Volleyball",
+        "business": "Setter Performance & Recovery",
+        "x": -12.0,
+        "z": -1.0,
+        "color": "#06b6d4",
+        "lead": "Unassigned",
+        "stats": {"today": 0, "running": 0, "turnaround": "—"},
+        "tools": [],
+    },
     "analytics": {
         "id": "analytics",
         "name": "Revenue & QA Ops",
@@ -93,79 +106,86 @@ STATION_MAP = {
     "publisher": "cliporbit",
     "paystack": "paystack",
     "dev": "dev",
+    "volleyball": "athletics",
+    "coach": "athletics",
     "analyst": "analytics",
 }
 
-# Real, concrete playbooks assigned automatically when an agent finishes & becomes idle
 DEPARTMENT_BACKLOG = {
     "paystack": {
         "task": (
-            "Scan Nigerian e-commerce & logistics merchants for Paystack +"
-            " WhatsApp receipt automation leads"
+            "Audit Nigerian SME WhatsApp ordering bottlenecks and structure a"
+            " Paystack + WhatsApp receipt pitch"
         ),
         "repo_key": "paystack",
         "handoff_to": "inbox",
         "handoff_msg": (
-            "Completed merchant audit batch. Passing qualified B2B Paystack"
-            " leads to Outreach for tailored 4-sentence pitches."
+            "Prepared B2B Paystack automation audit. Passing to Outreach for"
+            " 4-sentence merchant pitch."
         ),
     },
     "research": {
         "task": (
-            "Scrape & qualify remote Python/Node.js/AI backend contracts and"
-            " high-fit internship leads"
+            "Identify high-fit remote Python/Node.js/AI backend roles and"
+            " technical stack requirements"
         ),
         "repo_key": "inbox",
         "handoff_to": "inbox",
         "handoff_msg": (
-            "New verified technical roles profiled in PostgreSQL. Ready for"
-            " personalized pitch drafting."
+            "New remote backend/AI contract criteria documented for Outreach."
         ),
     },
     "inbox": {
         "task": (
-            "Draft grounded 4-sentence outreach pitches for PROFILED B2B and"
-            " remote engineering leads"
+            "Draft a grounded 4-sentence outreach pitch highlighting Paystack"
+            " webhooks & AI automation"
         ),
         "repo_key": "inbox",
         "handoff_to": "analytics",
         "handoff_msg": (
-            "Queued new PENDING_REVIEW outreach drafts. Requesting Dee's"
-            " approval to push pipeline toward $10k."
+            "Staged new outreach pitch in Waiting Approvals for Dee's review."
         ),
     },
     "dev": {
         "task": (
-            "Audit active problem-solving app repos, run health checks, and"
-            " prepare next feature milestone"
+            "Design architecture & reliability checklist for Dee's next"
+            " problem-solving portfolio app"
+        ),
+        "repo_key": "dev",
+        "handoff_to": "analytics",
+        "handoff_msg": "Updated portfolio build spec and verified system health.",
+    },
+    "cliporbit": {
+        "task": (
+            "Outline high-retention short-form tech & volleyball hooks to drive"
+            " inbound leads"
+        ),
+        "repo_key": "cliporbit",
+        "handoff_to": "analytics",
+        "handoff_msg": "Short-form content hooks logged in The Brain.",
+    },
+    "athletics": {
+        "task": (
+            "Build today's indoor setter footwork, isometric patellar/shin"
+            " pre-hab warmup, and recovery block"
         ),
         "repo_key": "dev",
         "handoff_to": "analytics",
         "handoff_msg": (
-            "Verified deployment health and updated portfolio build metrics."
-        ),
-    },
-    "cliporbit": {
-        "task": (
-            "Process & score high-retention short-form clips to drive inbound"
-            " brand & client traffic"
-        ),
-        "repo_key": "cliporbit",
-        "handoff_to": "analytics",
-        "handoff_msg": (
-            "Clip batch scored and staged for Dee's publishing approval."
+            "Logged today's tendon-safe setter conditioning & recovery plan in"
+            " The Brain."
         ),
     },
     "analytics": {
         "task": (
-            "Reconcile $10,000 revenue pipeline, detect idle bottlenecks, and"
-            " verify team SLA"
+            "Audit $10,000 revenue stream velocity and check team capacity"
+            " across all studios"
         ),
         "repo_key": "dev",
         "handoff_to": "research",
         "handoff_msg": (
-            "Pipeline coverage checked against $10k target. Prioritizing"
-            " high-ticket B2B & contract leads."
+            "Reviewed $10k milestone progress and prioritized highest-leverage"
+            " tasks."
         ),
     },
 }
@@ -182,6 +202,33 @@ def get_full_state_bundle() -> dict:
       "revenue_entries": REVENUE_ENTRIES[:100],
       "portfolio_apps": PORTFOLIO_APPS[:50],
   }
+
+
+def create_studio(payload: dict) -> dict:
+  """Creates a new department/studio dynamically from the UI with radial 3D placement."""
+  raw_id = (payload.get("id") or payload.get("name") or "").strip().lower()
+  sid = "".join(c if c.isalnum() else "_" for c in raw_id).strip("_")
+  if not sid:
+    sid = f"studio_{uuid.uuid4().hex[:5]}"
+  if sid in ROOMS:
+    sid = f"{sid}_{uuid.uuid4().hex[:3]}"
+
+  idx = len(ROOMS)
+  angle = (idx * 2.39996) % (2 * math.pi)  # Golden-angle radial distribution
+  radius = 11.8
+  studio = {
+      "id": sid,
+      "name": (payload.get("name") or "New Studio").strip(),
+      "business": (payload.get("business") or "Custom Operations").strip(),
+      "x": round(math.cos(angle) * radius, 2),
+      "z": round(math.sin(angle) * radius, 2),
+      "color": payload.get("color", "#6366f1"),
+      "lead": "Unassigned",
+      "stats": {"today": 0, "running": 0, "turnaround": "—"},
+      "tools": [],
+  }
+  ROOMS[sid] = studio
+  return studio
 
 
 def post_team_message(
@@ -206,11 +253,8 @@ def post_team_message(
 
 
 def create_or_update_agent(payload: dict, agent_id: str | None = None) -> dict:
-  """Creates a brand-new agent or updates an existing agent directly from the UI."""
   aid = (
-      agent_id
-      or payload.get("id")
-      or f"ag_{uuid.uuid4().hex[:6]}"
+      agent_id or payload.get("id") or f"ag_{uuid.uuid4().hex[:6]}"
   ).strip()
   room_id = payload.get("room", "dev")
   if room_id not in ROOMS:
@@ -234,7 +278,7 @@ def create_or_update_agent(payload: dict, agent_id: str | None = None) -> dict:
       "role": payload.get("role", existing.get("role", "Autonomous Specialist")),
       "color": payload.get("color", existing.get("color", ROOMS[room_id]["color"])),
       "state": payload.get("state", existing.get("state", "working")),
-      "progress": int(payload.get("progress", existing.get("progress", 10))),
+      "progress": int(payload.get("progress", existing.get("progress", 15))),
       "task": payload.get(
           "task",
           existing.get("task")
@@ -306,11 +350,10 @@ def delete_agent(agent_id: str) -> bool:
 
 
 def create_agent_proposal(data: dict) -> dict:
-  """Allows an agent (or Dee) to propose hiring a new specialist or upgrading an existing agent."""
   proposal = {
       "id": f"prop_{uuid.uuid4().hex[:6]}",
       "proposed_by": data.get("proposed_by", "Team Orchestrator"),
-      "action_type": data.get("action_type", "hire"),  # "hire" or "upgrade"
+      "action_type": data.get("action_type", "hire"),
       "target_agent_id": data.get("target_agent_id", ""),
       "agent_name": data.get("agent_name", "New Specialist"),
       "room": data.get("room", "paystack"),
@@ -361,7 +404,7 @@ def resolve_proposal(proposal_id: str, approve: bool) -> dict | None:
           "mission": prop["mission"],
           "tools": prop["tools"],
           "state": "working",
-          "progress": 10,
+          "progress": 15,
       },
       agent_id=target_id,
   )
@@ -379,9 +422,9 @@ def add_revenue_entry(data: dict) -> dict:
   entry = {
       "id": f"rev_{uuid.uuid4().hex[:6]}",
       "client_or_source": data.get("client_or_source", "").strip(),
-      "stream": data.get("stream", "B2B Paystack/WhatsApp Automation"),
+      "stream": data.get("stream", "Stream A: Paystack & WhatsApp B2B Automation"),
       "amount_usd": float(data.get("amount_usd", 0)),
-      "status": data.get("status", "invoiced"),  # "paid" or "invoiced"
+      "status": data.get("status", "invoiced"),
       "notes": data.get("notes", ""),
       "created_at": int(time.time()),
   }
@@ -409,34 +452,106 @@ def add_portfolio_app(data: dict) -> dict:
       "stack": data.get("stack", "Python, Node.js, PostgreSQL"),
       "live_url": data.get("live_url", "").strip(),
       "repo_url": data.get("repo_url", "").strip(),
-      "status": data.get("status", "building"),  # building | live | monetizing
+      "status": data.get("status", "building"),
       "created_at": int(time.time()),
   }
   PORTFOLIO_APPS.insert(0, app_item)
   return app_item
 
 
-def run_autonomous_cycle() -> dict:
-  """Ensures zero agents stay idle: advances active work, triggers inter-agent handoffs, and proposes upgrades when bottlenecks appear."""
+async def run_autonomous_cycle() -> dict:
+  """Executes real Gemini work for active agents, wakes idle agents, and posts team handoffs."""
   now = int(time.time())
   dispatched_rooms = set()
   alerts = []
+  latest_waiting_task_id = None
 
-  # 1. Re-activate any idle agent with an auto-work mission from its department backlog
-  for ag in AGENTS.values():
+  for ag in list(AGENTS.values()):
     if not ag.get("auto_work", True):
       continue
 
     room_id = ag.get("room", "dev")
+    studio = ROOMS.get(room_id, ROOMS["dev"])
     backlog = DEPARTMENT_BACKLOG.get(room_id, DEPARTMENT_BACKLOG["dev"])
 
     if ag.get("state") == "idle" or not ag.get("task"):
       ag["state"] = "working"
-      ag["progress"] = 15
+      ag["progress"] = 20
       ag["task"] = ag.get("mission") or backlog["task"]
       ag["last_active"] = now
       dispatched_rooms.add(backlog["repo_key"])
+      TASKS.insert(
+          0,
+          {
+              "id": f"tsk_{uuid.uuid4().hex[:6]}",
+              "title": ag["task"],
+              "room": room_id,
+              "agent": ag["name"],
+              "status": "running",
+              "progress": 20,
+          },
+      )
+      post_team_message(
+          sender="Team Orchestrator",
+          recipient=ag["name"],
+          text=f"Zero-idle activation: {ag['task']}",
+          kind="dispatch",
+          room=room_id,
+      )
+    elif ag.get("state") == "working":
+      # Execute real Gemini reasoning to produce a concrete deliverable
+      deliverable = await execute_agent_thought(ag, studio["name"])
+      ag["tasks_completed"] = int(ag.get("tasks_completed", 0)) + 1
+      ag["last_active"] = now
+      studio["stats"]["today"] += 1
 
+      BRAIN_STATE["notes_count"] += 1
+      BRAIN_STATE["recent_memories"].insert(
+          0,
+          {
+              "id": f"mem_{uuid.uuid4().hex[:8]}",
+              "source": f"{ag['name']} • {studio['name']}",
+              "text": deliverable,
+          },
+      )
+      del BRAIN_STATE["recent_memories"][40:]
+
+      for t in TASKS:
+        if t["agent"] == ag["name"] and t["status"] == "running":
+          t["status"] = "done"
+          t["progress"] = 100
+          t["time"] = "Just now"
+
+      # Queue deliverable in Waiting Approvals if it's an outreach/client action
+      if room_id in ("inbox", "paystack", "cliporbit"):
+        wait_id = f"tsk_{uuid.uuid4().hex[:6]}"
+        latest_waiting_task_id = wait_id
+        TASKS.insert(
+            0,
+            {
+                "id": wait_id,
+                "title": f"[{ag['name']}] {deliverable[:110]}...",
+                "room": room_id,
+                "agent": ag["name"],
+                "status": "waiting",
+                "action": "Approve",
+            },
+        )
+
+      target_room = backlog["handoff_to"]
+      target_lead = ROOMS.get(target_room, {}).get("lead", "Team")
+      post_team_message(
+          sender=ag["name"],
+          recipient=target_lead,
+          text=f"{backlog['handoff_msg']} Output: {deliverable[:160]}",
+          kind="handoff",
+          room=room_id,
+      )
+
+      # Immediately load next task so the agent stays active
+      ag["progress"] = 15
+      ag["task"] = backlog["task"]
+      dispatched_rooms.add(backlog["repo_key"])
       TASKS.insert(
           0,
           {
@@ -448,61 +563,9 @@ def run_autonomous_cycle() -> dict:
               "progress": 15,
           },
       )
-      post_team_message(
-          sender="Team Orchestrator",
-          recipient=ag["name"],
-          text=f"Zero-idle dispatch: {ag['task']}",
-          kind="dispatch",
-          room=room_id,
-      )
-    elif ag.get("state") == "working":
-      # Advance cycle checkpoint & post real inter-agent handoff on completion
-      next_prog = min(100, int(ag.get("progress", 0)) + 25)
-      ag["progress"] = next_prog
-      ag["last_active"] = now
+      alerts.append(f"{ag['name']}: {deliverable[:95]}")
 
-      for t in TASKS:
-        if t["agent"] == ag["name"] and t["status"] == "running":
-          t["progress"] = next_prog
-
-      if next_prog >= 100:
-        ag["tasks_completed"] = int(ag.get("tasks_completed", 0)) + 1
-        ROOMS[room_id]["stats"]["today"] += 1
-        for t in TASKS:
-          if t["agent"] == ag["name"] and t["status"] == "running":
-            t["status"] = "done"
-            t["time"] = "Just now"
-
-        target_room = backlog["handoff_to"]
-        target_lead = ROOMS.get(target_room, {}).get("lead", "Team")
-        post_team_message(
-            sender=ag["name"],
-            recipient=target_lead,
-            text=backlog["handoff_msg"],
-            kind="handoff",
-            room=room_id,
-        )
-
-        # Immediately rotate to next concrete mission so the agent never goes idle
-        ag["progress"] = 10
-        ag["task"] = backlog["task"]
-        dispatched_rooms.add(backlog["repo_key"])
-        TASKS.insert(
-            0,
-            {
-                "id": f"tsk_{uuid.uuid4().hex[:6]}",
-                "title": ag["task"],
-                "room": room_id,
-                "agent": ag["name"],
-                "status": "running",
-                "progress": 10,
-            },
-        )
-        alerts.append(
-            f"{ag['name']} completed a cycle and handed off to {target_lead}."
-        )
-
-  # 2. Check coverage gaps across key $10k revenue studios and propose hiring if unstaffed
+  # Propose hiring if critical revenue studios have 0 agents
   if AGENTS:
     active_rooms = {a["room"] for a in AGENTS.values()}
     pending_rooms = {
@@ -555,17 +618,14 @@ def run_autonomous_cycle() -> dict:
   return {
       "dispatched_rooms": list(dispatched_rooms),
       "alerts": alerts,
+      "latest_waiting_task_id": latest_waiting_task_id,
   }
 
 
 def apply_agent_event(data: dict) -> dict:
   agent_id = data.get("agent_id")
   if not agent_id:
-    return {
-        "type": "NOOP",
-        "tasks": TASKS,
-        "brain": BRAIN_STATE,
-    }
+    return {"type": "NOOP", "tasks": TASKS, "brain": BRAIN_STATE}
 
   raw_room = data.get("room") or data.get("station", "dev")
   room_id = STATION_MAP.get(raw_room, raw_room)
@@ -603,94 +663,6 @@ def apply_agent_event(data: dict) -> dict:
         "task": task or AGENTS[agent_id].get("task", ""),
         "last_active": int(time.time()),
     })
-    if "mission" in data:
-      AGENTS[agent_id]["mission"] = data["mission"]
-    if "tools" in data:
-      AGENTS[agent_id]["tools"] = data["tools"]
-    if "rule" in data:
-      AGENTS[agent_id]["rule"] = data["rule"]
-
-  if data.get("proposal"):
-    create_agent_proposal({
-        "proposed_by": agent_name,
-        "room": room_id,
-        **data["proposal"],
-    })
-
-  if data.get("team_message"):
-    post_team_message(
-        sender=agent_name,
-        recipient=data.get("recipient", "Team"),
-        text=data["team_message"],
-        kind="handoff",
-        room=room_id,
-    )
-
-  for tool_name in data.get("tools", []):
-    if not any(t["name"] == tool_name for t in ROOMS[room_id]["tools"]):
-      ROOMS[room_id]["tools"].append({"name": tool_name, "status": "Live"})
-
-  if data.get("needs_approval"):
-    TASKS.insert(
-        0,
-        {
-            "id": f"tsk_{uuid.uuid4().hex[:6]}",
-            "title": task,
-            "room": room_id,
-            "agent": AGENTS[agent_id]["name"],
-            "status": "waiting",
-            "action": "Approve",
-            "video_id": data.get("video_id", ""),
-            "clip_path": data.get("clip_path", ""),
-        },
-    )
-  elif state == "working" and task:
-    existing = next(
-        (
-            t
-            for t in TASKS
-            if t["agent"] == AGENTS[agent_id]["name"]
-            and t["status"] == "running"
-        ),
-        None,
-    )
-    if existing:
-      existing["title"] = task
-      existing["progress"] = progress
-    else:
-      TASKS.insert(
-          0,
-          {
-              "id": f"tsk_{uuid.uuid4().hex[:6]}",
-              "title": task,
-              "room": room_id,
-              "agent": AGENTS[agent_id]["name"],
-              "status": "running",
-              "progress": progress,
-          },
-      )
-
-  if progress >= 100 and state == "idle":
-    ROOMS[room_id]["stats"]["today"] += 1
-    AGENTS[agent_id]["tasks_completed"] = (
-        int(AGENTS[agent_id].get("tasks_completed", 0)) + 1
-    )
-    for t in TASKS:
-      if t["agent"] == AGENTS[agent_id]["name"] and t["status"] == "running":
-        t["status"] = "done"
-        t["time"] = "Just now"
-
-    if message:
-      BRAIN_STATE["notes_count"] += 1
-      BRAIN_STATE["recent_memories"].insert(
-          0,
-          {
-              "id": f"mem_{int(time.time() * 1000)}",
-              "source": ROOMS[room_id]["name"],
-              "text": f"{AGENTS[agent_id]['name']}: {message}",
-          },
-      )
-      del BRAIN_STATE["recent_memories"][30:]
 
   return {
       "type": "AGENT_UPDATE",
@@ -708,7 +680,6 @@ def apply_agent_event(data: dict) -> dict:
 def spawn_subagents(room_id: str, prompt: str) -> dict:
   if room_id not in ROOMS:
     room_id = "dev"
-
   created_subs = []
   for idx in range(1, 4):
     sub_id = f"sub_{room_id}_{idx}_{uuid.uuid4().hex[:4]}"
@@ -718,7 +689,7 @@ def spawn_subagents(room_id: str, prompt: str) -> dict:
             "room": room_id,
             "role": "Parallel Sub-Agent",
             "state": "working",
-            "progress": 5,
+            "progress": 10,
             "task": prompt,
             "mission": prompt,
         },

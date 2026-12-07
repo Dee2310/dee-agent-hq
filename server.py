@@ -19,8 +19,8 @@ from backend.office_state import (
     add_portfolio_app,
     add_revenue_entry,
     apply_agent_event,
-    create_agent_proposal,
     create_or_update_agent,
+    create_studio,
     delete_agent,
     get_full_state_bundle,
     post_team_message,
@@ -149,13 +149,26 @@ async def webhook_handler(request):
     asyncio.create_task(
         send_iphone_alert(
             f"Team Proposal: {data['proposal'].get('agent_name', 'New Agent')}",
-            data["proposal"].get("reason", "Review hiring/upgrade request in HQ."),
+            data["proposal"].get(
+                "reason", "Review hiring/upgrade request in HQ."
+            ),
             category="Team Expansion Proposal",
         )
     )
 
   await broadcast(event_payload)
   return web.json_response({"status": "ok"})
+
+
+async def studio_create_handler(request):
+  if not verify_pin(request):
+    return web.json_response({"error": "Invalid HQ PIN"}, status=403)
+  data = await request.json()
+  if not (data.get("name") or "").strip():
+    return web.json_response({"error": "Studio name is required"}, status=400)
+  studio = create_studio(data)
+  await persist_and_sync(f"Created studio: {studio['name']}")
+  return web.json_response({"status": "ok", "studio": studio})
 
 
 async def agent_upsert_handler(request):
@@ -247,8 +260,8 @@ async def team_message_handler(request):
 
 
 async def autonomous_pulse_handler(request):
-  """Called on schedule or manually to keep all agents busy, run handoffs, and alert Dee's phone."""
-  cycle = run_autonomous_cycle()
+  """Executes Gemini work cycles for active agents, wakes idle agents, and alerts Dee's phone."""
+  cycle = await run_autonomous_cycle()
   for room_key in cycle["dispatched_rooms"]:
     route = DEPARTMENT_DISPATCH.get(room_key)
     if route:
@@ -260,14 +273,49 @@ async def autonomous_pulse_handler(request):
   if cycle["alerts"]:
     asyncio.create_task(
         send_iphone_alert(
-            f"Team Update ({len(cycle['alerts'])} actions)",
+            f"Team Update ({len(cycle['alerts'])} deliverables)",
             "\n".join(f"• {a}" for a in cycle["alerts"][:4]),
             category="Autonomous Ops Pulse",
+            task_id=cycle.get("latest_waiting_task_id"),
         )
     )
 
-  await persist_and_sync("Autonomous cycle executed")
+  await persist_and_sync("Autonomous Gemini cycle executed")
   return web.json_response({"status": "ok", **cycle})
+
+
+async def telegram_webhook_handler(request):
+  """Handles inline button taps ([✅ Approve Deliverable] / [⚡ Run Pulse]) directly from Dee's iPhone."""
+  data = await request.json()
+  cb = data.get("callback_query")
+  if not cb:
+    return web.json_response({"ok": True})
+
+  cb_data = cb.get("data", "")
+  cb_id = cb.get("id")
+  tg_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+  reply_text = "Processed in Agent HQ"
+
+  if cb_data.startswith("approve:"):
+    task_id = cb_data.split(":", 1)[1]
+    target = next((t for t in TASKS if t["id"] == task_id), None)
+    if target:
+      target["status"] = "done"
+      target["time"] = "Approved via Telegram"
+      reply_text = f"✅ Approved: {target['title'][:45]}"
+      await persist_and_sync(reply_text)
+  elif cb_data == "pulse:now":
+    cycle = await run_autonomous_cycle()
+    reply_text = f"⚡ Pulse complete ({len(cycle['alerts'])} actions)"
+    await persist_and_sync(reply_text)
+
+  if tg_token and cb_id:
+    async with aiohttp.ClientSession() as session:
+      await session.post(
+          f"https://api.telegram.org/bot{tg_token}/answerCallbackQuery",
+          json={"callback_query_id": cb_id, "text": reply_text},
+      )
+  return web.json_response({"ok": True})
 
 
 async def command_handler(request):
@@ -296,7 +344,7 @@ async def command_handler(request):
 
   if target_agent:
     target_agent["state"] = "working"
-    target_agent["progress"] = 10
+    target_agent["progress"] = 15
     target_agent["task"] = prompt
     TASKS.insert(
         0,
@@ -306,7 +354,7 @@ async def command_handler(request):
             "room": room_id,
             "agent": target_agent["name"],
             "status": "running",
-            "progress": 10,
+            "progress": 15,
         },
     )
     post_team_message(
@@ -388,9 +436,9 @@ async def approve_task_handler(request):
       },
   )
 
-  target_task["status"] = "running" if triggered else "waiting"
-  target_task["progress"] = 15 if triggered else 0
-  target_task["time"] = "Dispatched"
+  target_task["status"] = "done" if not triggered else "running"
+  target_task["progress"] = 100 if not triggered else 20
+  target_task["time"] = "Approved"
 
   BRAIN_STATE["notes_count"] += 1
   BRAIN_STATE["recent_memories"].insert(
@@ -434,6 +482,8 @@ async def on_startup(app):
     for k, v in saved["rooms"].items():
       if k in ROOMS:
         ROOMS[k].update(v)
+      else:
+        ROOMS[k] = v
   if saved.get("agents"):
     AGENTS.update(saved["agents"])
   if saved.get("tasks"):
@@ -449,7 +499,7 @@ async def on_startup(app):
   if saved.get("portfolio_apps"):
     PORTFOLIO_APPS.extend(saved["portfolio_apps"])
   print(
-      f"📦 Restored {len(AGENTS)} live agents, {len(TASKS)} tasks, and"
+      f"📦 Restored {len(ROOMS)} studios, {len(AGENTS)} live agents, and"
       f" {len(REVENUE_ENTRIES)} revenue logs from Neon."
   )
 
@@ -461,6 +511,7 @@ app.router.add_get("/ws", ws_handler)
 app.router.add_post("/api/event", webhook_handler)
 app.router.add_post("/api/command", command_handler)
 app.router.add_post("/api/tasks/approve", approve_task_handler)
+app.router.add_post("/api/studios", studio_create_handler)
 app.router.add_post("/api/agents", agent_upsert_handler)
 app.router.add_patch("/api/agents/{agent_id}", agent_upsert_handler)
 app.router.add_delete("/api/agents/{agent_id}", agent_delete_handler)
@@ -469,6 +520,7 @@ app.router.add_post("/api/revenue", revenue_create_handler)
 app.router.add_post("/api/portfolio", portfolio_create_handler)
 app.router.add_post("/api/team/message", team_message_handler)
 app.router.add_post("/api/cron/pulse", autonomous_pulse_handler)
+app.router.add_post("/api/telegram/webhook", telegram_webhook_handler)
 app.router.add_static("/static/", path="static", name="static")
 
 if __name__ == "__main__":
