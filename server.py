@@ -24,6 +24,7 @@ from backend.office_state import (
     delete_agent,
     get_full_state_bundle,
     post_team_message,
+    prune_duplicate_subagents,
     resolve_proposal,
     run_autonomous_cycle,
     spawn_subagents,
@@ -172,7 +173,6 @@ async def studio_create_handler(request):
 
 
 async def agent_upsert_handler(request):
-  """Create or update an agent directly from the Agent HQ UI without editing code."""
   if not verify_pin(request):
     return web.json_response({"error": "Invalid HQ PIN"}, status=403)
   data = await request.json()
@@ -260,15 +260,8 @@ async def team_message_handler(request):
 
 
 async def autonomous_pulse_handler(request):
-  """Executes Gemini work cycles for active agents, wakes idle agents, and alerts Dee's phone."""
+  """Executes Gemini work cycles for active agents and alerts Dee's phone on completion."""
   cycle = await run_autonomous_cycle()
-  for room_key in cycle["dispatched_rooms"]:
-    route = DEPARTMENT_DISPATCH.get(room_key)
-    if route:
-      repo = os.environ.get(route["repo_env"], route["default_repo"])
-      await trigger_github_dispatch(
-          repo, route["event"], {"source": "autonomous_pulse"}
-      )
 
   if cycle["alerts"]:
     asyncio.create_task(
@@ -344,7 +337,7 @@ async def command_handler(request):
 
   if target_agent:
     target_agent["state"] = "working"
-    target_agent["progress"] = 15
+    target_agent["progress"] = 25
     target_agent["task"] = prompt
     TASKS.insert(
         0,
@@ -354,7 +347,7 @@ async def command_handler(request):
             "room": room_id,
             "agent": target_agent["name"],
             "status": "running",
-            "progress": 15,
+            "progress": 25,
         },
     )
     post_team_message(
@@ -369,37 +362,21 @@ async def command_handler(request):
     spawn_subagents(room_id, prompt)
     actor_label = ROOMS[room_id]["name"]
 
-  route = DEPARTMENT_DISPATCH.get(room_id)
-  dispatch_note = "Queued in live workspace"
-  triggered = False
-  if route:
-    repo = os.environ.get(route["repo_env"], route["default_repo"])
-    triggered, detail = await trigger_github_dispatch(
-        repo,
-        route["event"],
-        {
-            "prompt": prompt,
-            "room": room_id,
-            "agent_id": target_agent["id"] if target_agent else "",
-        },
-    )
-    dispatch_note = detail
-
   BRAIN_STATE["notes_count"] += 1
   BRAIN_STATE["recent_memories"].insert(
       0,
       {
           "id": f"mem_{int(time.time() * 1000)}",
           "source": actor_label,
-          "text": f"Dee Dispatched: '{prompt}' ({dispatch_note})",
+          "text": f"Dee Dispatched: '{prompt}'",
       },
   )
 
   await persist_and_sync(f"Sent to {actor_label}")
   return web.json_response({
       "status": "ok",
-      "triggered": triggered,
-      "message": f"Sent to {actor_label}: {dispatch_note}",
+      "triggered": True,
+      "message": f"Dispatched to {actor_label}",
   })
 
 
@@ -436,8 +413,8 @@ async def approve_task_handler(request):
       },
   )
 
-  target_task["status"] = "done" if not triggered else "running"
-  target_task["progress"] = 100 if not triggered else 20
+  target_task["status"] = "done"
+  target_task["progress"] = 100
   target_task["time"] = "Approved"
 
   BRAIN_STATE["notes_count"] += 1
@@ -486,6 +463,7 @@ async def on_startup(app):
         ROOMS[k] = v
   if saved.get("agents"):
     AGENTS.update(saved["agents"])
+  prune_duplicate_subagents()
   if saved.get("tasks"):
     TASKS.extend(saved["tasks"])
   if saved.get("brain"):

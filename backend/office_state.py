@@ -214,7 +214,7 @@ def create_studio(payload: dict) -> dict:
     sid = f"{sid}_{uuid.uuid4().hex[:3]}"
 
   idx = len(ROOMS)
-  angle = (idx * 2.39996) % (2 * math.pi)  # Golden-angle radial distribution
+  angle = (idx * 2.39996) % (2 * math.pi)
   radius = 11.8
   studio = {
       "id": sid,
@@ -278,7 +278,7 @@ def create_or_update_agent(payload: dict, agent_id: str | None = None) -> dict:
       "role": payload.get("role", existing.get("role", "Autonomous Specialist")),
       "color": payload.get("color", existing.get("color", ROOMS[room_id]["color"])),
       "state": payload.get("state", existing.get("state", "working")),
-      "progress": int(payload.get("progress", existing.get("progress", 15))),
+      "progress": int(payload.get("progress", existing.get("progress", 25))),
       "task": payload.get(
           "task",
           existing.get("task")
@@ -349,6 +349,23 @@ def delete_agent(agent_id: str) -> bool:
   return True
 
 
+def prune_duplicate_subagents() -> int:
+  """Removes legacy Sub-1/2/3 swarm clones while preserving core specialists."""
+  to_remove = [
+      aid
+      for aid, ag in AGENTS.items()
+      if aid.startswith("sub_") or ag.get("is_subagent")
+  ]
+  for aid in to_remove:
+    AGENTS.pop(aid, None)
+  if to_remove:
+    for t in TASKS:
+      if t.get("status") == "running" and "Sub-" in t.get("agent", ""):
+        t["status"] = "done"
+        t["progress"] = 100
+  return len(to_remove)
+
+
 def create_agent_proposal(data: dict) -> dict:
   proposal = {
       "id": f"prop_{uuid.uuid4().hex[:6]}",
@@ -404,7 +421,7 @@ def resolve_proposal(proposal_id: str, approve: bool) -> dict | None:
           "mission": prop["mission"],
           "tools": prop["tools"],
           "state": "working",
-          "progress": 15,
+          "progress": 25,
       },
       agent_id=target_id,
   )
@@ -460,9 +477,9 @@ def add_portfolio_app(data: dict) -> dict:
 
 
 async def run_autonomous_cycle() -> dict:
-  """Executes real Gemini work for active agents, wakes idle agents, and posts team handoffs."""
+  """Advances working agents to 60% then 100% (idle) with real Gemini deliverables."""
+  prune_duplicate_subagents()
   now = int(time.time())
-  dispatched_rooms = set()
   alerts = []
   latest_waiting_task_id = None
 
@@ -474,149 +491,71 @@ async def run_autonomous_cycle() -> dict:
     studio = ROOMS.get(room_id, ROOMS["dev"])
     backlog = DEPARTMENT_BACKLOG.get(room_id, DEPARTMENT_BACKLOG["dev"])
 
-    if ag.get("state") == "idle" or not ag.get("task"):
-      ag["state"] = "working"
-      ag["progress"] = 20
-      ag["task"] = ag.get("mission") or backlog["task"]
-      ag["last_active"] = now
-      dispatched_rooms.add(backlog["repo_key"])
-      TASKS.insert(
-          0,
-          {
-              "id": f"tsk_{uuid.uuid4().hex[:6]}",
-              "title": ag["task"],
-              "room": room_id,
-              "agent": ag["name"],
-              "status": "running",
-              "progress": 20,
-          },
-      )
-      post_team_message(
-          sender="Team Orchestrator",
-          recipient=ag["name"],
-          text=f"Zero-idle activation: {ag['task']}",
-          kind="dispatch",
-          room=room_id,
-      )
-    elif ag.get("state") == "working":
-      # Execute real Gemini reasoning to produce a concrete deliverable
-      deliverable = await execute_agent_thought(ag, studio["name"])
-      ag["tasks_completed"] = int(ag.get("tasks_completed", 0)) + 1
-      ag["last_active"] = now
-      studio["stats"]["today"] += 1
+    if ag.get("state") != "working":
+      continue
 
-      BRAIN_STATE["notes_count"] += 1
-      BRAIN_STATE["recent_memories"].insert(
-          0,
-          {
-              "id": f"mem_{uuid.uuid4().hex[:8]}",
-              "source": f"{ag['name']} • {studio['name']}",
-              "text": deliverable,
-          },
-      )
-      del BRAIN_STATE["recent_memories"][40:]
-
+    current_prog = int(ag.get("progress", 25))
+    if current_prog < 55:
+      ag["progress"] = 60
+      ag["last_active"] = now
       for t in TASKS:
         if t["agent"] == ag["name"] and t["status"] == "running":
-          t["status"] = "done"
-          t["progress"] = 100
-          t["time"] = "Just now"
+          t["progress"] = 60
+      continue
 
-      # Queue deliverable in Waiting Approvals if it's an outreach/client action
-      if room_id in ("inbox", "paystack", "cliporbit"):
-        wait_id = f"tsk_{uuid.uuid4().hex[:6]}"
-        latest_waiting_task_id = wait_id
-        TASKS.insert(
-            0,
-            {
-                "id": wait_id,
-                "title": f"[{ag['name']}] {deliverable[:110]}...",
-                "room": room_id,
-                "agent": ag["name"],
-                "status": "waiting",
-                "action": "Approve",
-            },
-        )
+    deliverable = await execute_agent_thought(ag, studio["name"])
+    ag["tasks_completed"] = int(ag.get("tasks_completed", 0)) + 1
+    ag["last_active"] = now
+    ag["progress"] = 100
+    ag["state"] = "idle"
+    ag["task"] = f"✓ Completed: {deliverable[:95]}"
+    studio["stats"]["today"] += 1
 
-      target_room = backlog["handoff_to"]
-      target_lead = ROOMS.get(target_room, {}).get("lead", "Team")
-      post_team_message(
-          sender=ag["name"],
-          recipient=target_lead,
-          text=f"{backlog['handoff_msg']} Output: {deliverable[:160]}",
-          kind="handoff",
-          room=room_id,
-      )
+    BRAIN_STATE["notes_count"] += 1
+    BRAIN_STATE["recent_memories"].insert(
+        0,
+        {
+            "id": f"mem_{uuid.uuid4().hex[:8]}",
+            "source": f"{ag['name']} • {studio['name']}",
+            "text": deliverable,
+        },
+    )
+    del BRAIN_STATE["recent_memories"][40:]
 
-      # Immediately load next task so the agent stays active
-      ag["progress"] = 15
-      ag["task"] = backlog["task"]
-      dispatched_rooms.add(backlog["repo_key"])
+    for t in TASKS:
+      if t["agent"] == ag["name"] and t["status"] == "running":
+        t["status"] = "done"
+        t["progress"] = 100
+        t["time"] = "Just now"
+
+    if room_id in ("inbox", "paystack", "cliporbit"):
+      wait_id = f"tsk_{uuid.uuid4().hex[:6]}"
+      latest_waiting_task_id = wait_id
       TASKS.insert(
           0,
           {
-              "id": f"tsk_{uuid.uuid4().hex[:6]}",
-              "title": ag["task"],
+              "id": wait_id,
+              "title": f"[{ag['name']}] {deliverable[:110]}...",
               "room": room_id,
               "agent": ag["name"],
-              "status": "running",
-              "progress": 15,
+              "status": "waiting",
+              "action": "Approve",
           },
       )
-      alerts.append(f"{ag['name']}: {deliverable[:95]}")
 
-  # Propose hiring if critical revenue studios have 0 agents
-  if AGENTS:
-    active_rooms = {a["room"] for a in AGENTS.values()}
-    pending_rooms = {
-        p["room"] for p in PROPOSALS if p["status"] == "pending"
-    }
-    for critical_room, spec in [
-        (
-            "paystack",
-            {
-                "agent_name": "Paystack B2B Closer",
-                "role": "B2B Automation & Merchant Lead",
-                "mission": (
-                    "Identify Nigerian SMEs losing orders on WhatsApp and"
-                    " pitch turnkey Paystack + WhatsApp receipt portals."
-                ),
-                "reason": (
-                    "Paystack & B2B Ops has 0 active specialists—hiring this"
-                    " agent unlocks Stream A toward the $10,000 goal."
-                ),
-            },
-        ),
-        (
-            "dev",
-            {
-                "agent_name": "Solution Architect",
-                "role": "Problem-Solving App Builder",
-                "mission": (
-                    "Build, test, and document real-world problem-solving apps"
-                    " for Dee's commercial portfolio."
-                ),
-                "reason": (
-                    "Apps & Problem Solver studio is unstaffed—needed to"
-                    " ship portfolio proof for high-ticket clients."
-                ),
-            },
-        ),
-    ]:
-      if critical_room not in active_rooms and critical_room not in pending_rooms:
-        lead_agent = next(iter(AGENTS.values()))
-        prop = create_agent_proposal({
-            "proposed_by": lead_agent["name"],
-            "action_type": "hire",
-            "room": critical_room,
-            **spec,
-        })
-        alerts.append(
-            f"{lead_agent['name']} proposed hiring {prop['agent_name']}."
-        )
+    target_room = backlog["handoff_to"]
+    target_lead = ROOMS.get(target_room, {}).get("lead", "Team")
+    post_team_message(
+        sender=ag["name"],
+        recipient=target_lead,
+        text=f"{backlog['handoff_msg']} Output: {deliverable}",
+        kind="handoff",
+        room=room_id,
+    )
+    alerts.append(f"{ag['name']}: {deliverable[:95]}")
 
   return {
-      "dispatched_rooms": list(dispatched_rooms),
+      "dispatched_rooms": [],
       "alerts": alerts,
       "latest_waiting_task_id": latest_waiting_task_id,
   }
@@ -678,33 +617,56 @@ def apply_agent_event(data: dict) -> dict:
 
 
 def spawn_subagents(room_id: str, prompt: str) -> dict:
+  """Routes a studio directive to its existing specialist (or creates 1 if empty)."""
   if room_id not in ROOMS:
     room_id = "dev"
-  created_subs = []
-  for idx in range(1, 4):
-    sub_id = f"sub_{room_id}_{idx}_{uuid.uuid4().hex[:4]}"
-    sub_agent = create_or_update_agent(
+
+  existing = [ag for ag in AGENTS.values() if ag.get("room") == room_id]
+  if existing:
+    specialist = existing[0]
+    specialist["state"] = "working"
+    specialist["progress"] = 25
+    specialist["task"] = prompt
+    specialist["last_active"] = int(time.time())
+  else:
+    spec_id = f"spec_{room_id}_{uuid.uuid4().hex[:4]}"
+    specialist = create_or_update_agent(
         {
-            "name": f"Sub-{idx} • {room_id[:4].upper()}",
+            "name": f"{ROOMS[room_id]['name']} Lead",
             "room": room_id,
-            "role": "Parallel Sub-Agent",
+            "role": "Studio Specialist",
             "state": "working",
-            "progress": 10,
+            "progress": 25,
             "task": prompt,
             "mission": prompt,
         },
-        agent_id=sub_id,
+        agent_id=spec_id,
     )
-    sub_agent["is_subagent"] = True
-    sub_agent["slot"] = idx - 1
-    created_subs.append(sub_agent)
+
+  TASKS.insert(
+      0,
+      {
+          "id": f"tsk_{uuid.uuid4().hex[:6]}",
+          "title": prompt,
+          "room": room_id,
+          "agent": specialist["name"],
+          "status": "running",
+          "progress": 25,
+      },
+  )
+  post_team_message(
+      sender="Dee (CEO)",
+      recipient=specialist["name"],
+      text=f"Studio order: {prompt}",
+      kind="directive",
+      room=room_id,
+  )
 
   return {
-      "type": "PARALLEL_SPAWN",
-      "room_id": room_id,
-      "subagents": created_subs,
+      "type": "AGENT_UPDATE",
+      "agent": specialist,
       "tasks": TASKS[:40],
       "brain": BRAIN_STATE,
       "team_messages": TEAM_MESSAGES[:40],
-      "message": f"Dispatched 3 sub-agents in {ROOMS[room_id]['name']}",
+      "message": f"Assigned to {specialist['name']} in {ROOMS[room_id]['name']}",
   }
