@@ -28,8 +28,8 @@ createApp({
     const watClock = ref('');
     const toast = ref({ visible: false, text: '', type: 'info', icon: '⚡' });
 
-    // Modals & Forms
     const editingAgentModal = ref(false);
+    const showStudioModal = ref(false);
     const showRevenueModal = ref(false);
     const showPortfolioModal = ref(false);
 
@@ -42,6 +42,12 @@ createApp({
       task: '',
       toolsStr: 'Neon PostgreSQL, Gemini API',
       rule: "Never execute external sends, deploys, or financial mutations without Dee's approval."
+    });
+
+    const studioForm = ref({
+      name: '',
+      business: '',
+      color: '#06b6d4'
     });
 
     const revenueForm = ref({
@@ -133,7 +139,6 @@ createApp({
       return data;
     };
 
-    // Computed Metrics
     const totalAgentCount = computed(() => Object.keys(agents.value).length);
     const runningAgentCount = computed(() =>
       Object.values(agents.value).filter((a) => a.state === 'working').length
@@ -187,7 +192,6 @@ createApp({
       }
     };
 
-    // UI CRUD Actions
     const openAgentEditor = (ag) => {
       if (ag) {
         agentForm.value = {
@@ -204,12 +208,12 @@ createApp({
         agentForm.value = {
           id: '',
           name: '',
-          room: 'paystack',
-          role: 'B2B Automation Specialist',
-          mission: 'Find SMEs needing Paystack + WhatsApp order automation and queue tailored pitches.',
-          task: 'Scan Nigerian retail & logistics businesses for WhatsApp order bottlenecks',
-          toolsStr: 'Neon PostgreSQL, Gemini API, Paystack',
-          rule: "Never execute external sends, deploys, or financial mutations without Dee's approval."
+          room: 'athletics',
+          role: 'Indoor Volleyball Setter & Conditioning Specialist',
+          mission: 'Manage setter conditioning, vertical jump progression, and isometric shin/patellar knee tendon recovery protocols.',
+          task: 'Build weekly setter conditioning, isometric knee/shin pre-hab, and post-training recovery protocol',
+          toolsStr: 'Neon PostgreSQL, Gemini API, Training Load Log',
+          rule: 'Never prescribe high-impact plyometrics when shin or knee soreness is flagged; prioritize tendon recovery.'
         };
       }
       editingAgentModal.value = true;
@@ -237,6 +241,20 @@ createApp({
       }
     };
 
+    const submitStudio = async () => {
+      if (!studioForm.value.name.trim()) {
+        showToast('Enter a studio name first', 'error', '⚠️');
+        return;
+      }
+      const res = await apiPost('/api/studios', studioForm.value);
+      if (res) {
+        showStudioModal.value = false;
+        studioForm.value.name = '';
+        studioForm.value.business = '';
+        showToast(`Created studio "${res.studio.name}"!`, 'success', '🏛️');
+      }
+    };
+
     const removeAgent = async (agentId) => {
       const res = await apiPost(`/api/agents/${agentId}`, {}, 'DELETE');
       if (res) {
@@ -260,7 +278,7 @@ createApp({
         if (res) {
           showToast(
             res.alerts?.length
-              ? `Pulse complete: ${res.alerts.length} team actions`
+              ? `Pulse complete: ${res.alerts.length} deliverables generated`
               : 'All agents checked & working!',
             'success',
             '⚡'
@@ -321,7 +339,6 @@ createApp({
       }
     };
 
-    // 3D Camera Controls (Smooth Target Updates)
     const clampRadius = (r) => Math.max(10, Math.min(46, r));
     const onWheel = (e) => {
       if (office3d) office3d.targetCameraRadius = clampRadius(office3d.targetCameraRadius + e.deltaY * 0.02);
@@ -329,7 +346,9 @@ createApp({
     const onPointerDown = (e) => { isDragging = true; prevX = e.clientX; };
     const onPointerMove = (e) => {
       if (!isDragging || !office3d) return;
-      office3d.targetCameraAngle -= (e.clientX - prevX) * 0.007;
+      const delta = -(e.clientX - prevX) * 0.007;
+      office3d.targetCameraAngle += delta;
+      office3d.angularVelocity = delta * 18;
       prevX = e.clientX;
     };
     const onPointerUp = () => { isDragging = false; };
@@ -348,7 +367,9 @@ createApp({
     const onTouchMove = (e) => {
       if (!office3d) return;
       if (e.touches.length === 1 && isDragging) {
-        office3d.targetCameraAngle -= (e.touches[0].clientX - prevX) * 0.009;
+        const delta = -(e.touches[0].clientX - prevX) * 0.009;
+        office3d.targetCameraAngle += delta;
+        office3d.angularVelocity = delta * 18;
         prevX = e.touches[0].clientX;
       } else if (e.touches.length === 2 && initialPinchDist) {
         const d = getTouchDist(e.touches[0], e.touches[1]);
@@ -443,13 +464,13 @@ createApp({
       teamMessages, proposals, revenueEntries, portfolioApps,
       selectedRoomId, commandTarget, commandInput, teamPostInput,
       roomTags, agentPills, lightingLabel, hqPin, isDispatching, isPulsing,
-      watClock, toast, editingAgentModal, showRevenueModal, showPortfolioModal,
-      agentForm, revenueForm, portfolioForm,
+      watClock, toast, editingAgentModal, showStudioModal, showRevenueModal, showPortfolioModal,
+      agentForm, studioForm, revenueForm, portfolioForm,
       totalAgentCount, runningAgentCount, runningTasks, waitingTasks,
       pendingProposals, totalPaidRevenue, totalPipelineRevenue,
       streamARevenue, streamBRevenue, goalPercent,
       promptForPin, cycleLighting, formatUnixTime,
-      openAgentEditor, saveAgentForm, removeAgent, handleProposal,
+      openAgentEditor, saveAgentForm, submitStudio, removeAgent, handleProposal,
       triggerPulseNow, postDirective, submitRevenue, submitPortfolioApp,
       sendCommand, approveTask, selectRoom, clearFocus, switchToNeural,
       onPointerDown, onPointerMove, onPointerUp, onWheel,

@@ -21,7 +21,7 @@
           <span>{{ toast.text }}</span>
         </div>
 
-        <!-- TOP SAAS HEADER -->
+        <!-- TOP SAAS HEADER (RESPONSIVE FOR IPHONE XR 375PX) -->
         <header class="hq-topbar">
           <div class="hq-brand">
             <div class="hq-logo">HQ</div>
@@ -47,7 +47,7 @@
           </nav>
 
           <div class="hq-status">
-            <button class="icon-pill-btn" @click="triggerPulseNow" :disabled="isPulsing" title="Wake idle agents & run cycle now">
+            <button class="icon-pill-btn" @click="triggerPulseNow" :disabled="isPulsing" title="Wake idle agents & run Gemini cycle now">
               {{ isPulsing ? '...' : '⚡ Pulse' }}
             </button>
             <button class="icon-pill-btn" @click="promptForPin" title="Set HQ PIN">
@@ -69,8 +69,8 @@
                     <span>paid • ${{ totalPipelineRevenue.toLocaleString() }} invoiced / $10,000 goal ({{ goalPercent }}%)</span>
                   </div>
                 </div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                  <button class="icon-pill-btn" @click="showRevenueModal = true">+ Log Revenue</button>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button class="icon-pill-btn" @click="showRevenueModal = true">+ Revenue</button>
                   <button class="primary-btn" @click="openAgentEditor(null)">+ New Agent</button>
                 </div>
               </div>
@@ -103,9 +103,9 @@
                   <div class="card-sub">Your agents identified capability gaps blocking $10,000 velocity</div>
                 </div>
               </div>
-              <div v-for="prop in pendingProposals" :key="prop.id" class="list-row" style="background:#fff;">
-                <div style="flex:1;">
-                  <div style="font-size:12.5px; font-weight:800;">
+              <div v-for="prop in pendingProposals" :key="prop.id" class="list-row" style="background:#fff; flex-wrap:wrap;">
+                <div style="flex:1; min-width:200px;">
+                  <div style="font-size:12px; font-weight:800;">
                     {{ prop.action_type.toUpperCase() }}: {{ prop.agent_name }} ({{ prop.role }})
                   </div>
                   <div style="font-size:11px; color:#475569; margin-top:2px;">
@@ -124,16 +124,19 @@
               <div class="card-head">
                 <div>
                   <h3 class="card-title">Active Agents ({{ totalAgentCount }} Live • {{ runningAgentCount }} Working)</h3>
-                  <div class="card-sub">Tap any agent to edit role, mission, guardrails, or assign direct work</div>
+                  <div class="card-sub">Tap any agent to edit role, mission, guardrails, or assign work</div>
                 </div>
-                <button class="primary-btn" @click="openAgentEditor(null)">+ New Agent</button>
+                <div style="display:flex; gap:6px;">
+                  <button class="icon-pill-btn" @click="showStudioModal = true">+ Studio</button>
+                  <button class="primary-btn" @click="openAgentEditor(null)">+ New Agent</button>
+                </div>
               </div>
 
               <div v-if="totalAgentCount === 0" class="empty-hint">
-                No agents deployed yet. Tap <strong>+ New Agent</strong> above to create your first specialist right here—no code editing required.
+                No agents deployed yet. Tap <strong>+ New Agent</strong> above to deploy your Paystack Closer, Lead Scout, or Volleyball & Workout Coach right here.
               </div>
 
-              <div v-else class="agents-grid">
+              <transition-group v-else name="list-fade" tag="div" class="agents-grid">
                 <div
                   v-for="ag in Object.values(agents)"
                   :key="ag.id"
@@ -163,12 +166,11 @@
                     <span>Tap to edit ✎</span>
                   </div>
                 </div>
-              </div>
+              </transition-group>
             </section>
 
             <!-- TASK QUEUE & INTER-AGENT TEAM COMMS -->
             <div class="saas-grid-2">
-              <!-- TASK QUEUE & APPROVALS -->
               <section class="saas-card">
                 <div class="card-head">
                   <div>
@@ -181,36 +183,37 @@
                   No tasks queued yet. Dispatch an order below or tap <strong>⚡ Pulse</strong>.
                 </div>
 
-                <div v-for="t in tasks.slice(0, 8)" :key="t.id" class="list-row">
-                  <div style="flex:1; min-width:0;">
-                    <div style="font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                      {{ t.title }}
+                <transition-group name="list-fade" tag="div">
+                  <div v-for="t in tasks.slice(0, 8)" :key="t.id" class="list-row">
+                    <div style="flex:1; min-width:0;">
+                      <div style="font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                        {{ t.title }}
+                      </div>
+                      <div style="font-size:10.5px; color:#64748b; margin-top:2px;">
+                        {{ t.agent }} • {{ t.status.toUpperCase() }} ({{ t.progress || 0 }}%)
+                      </div>
                     </div>
-                    <div style="font-size:10.5px; color:#64748b; margin-top:2px;">
-                      {{ t.agent }} • {{ t.status.toUpperCase() }} ({{ t.progress || 0 }}%)
-                    </div>
+                    <button v-if="t.status === 'waiting'" class="primary-btn" @click="approveTask(t.id)">
+                      Approve
+                    </button>
+                    <span v-else-if="t.status === 'done'" style="font-size:10.5px; font-weight:800; color:#059669;">
+                      ✓ DONE
+                    </span>
                   </div>
-                  <button v-if="t.status === 'waiting'" class="primary-btn" @click="approveTask(t.id)">
-                    Approve
-                  </button>
-                  <span v-else-if="t.status === 'done'" style="font-size:10.5px; font-weight:800; color:#059669;">
-                    ✓ DONE
-                  </span>
-                </div>
+                </transition-group>
               </section>
 
-              <!-- INTER-AGENT TEAM CHANNEL -->
               <section class="saas-card">
                 <div class="card-head">
                   <div>
                     <h3 class="card-title">Inter-Agent Team Channel</h3>
-                    <div class="card-sub">Live agent-to-agent handoffs & CEO directives</div>
+                    <div class="card-sub">Live agent-to-agent handoffs & deliverables</div>
                   </div>
                   <button class="icon-pill-btn" @click="activeView = 'team'">Full Chat</button>
                 </div>
 
-                <div class="chat-feed">
-                  <div v-if="teamMessages.length === 0" class="empty-hint">
+                <transition-group name="list-fade" tag="div" class="chat-feed">
+                  <div v-if="teamMessages.length === 0" key="empty-chat" class="empty-hint">
                     Team communication log will appear here as agents hand off tasks.
                   </div>
                   <div
@@ -225,7 +228,7 @@
                     </div>
                     <div style="line-height:1.4;">{{ m.text }}</div>
                   </div>
-                </div>
+                </transition-group>
               </section>
             </div>
           </div>
@@ -248,7 +251,7 @@
           <div class="hud-3d-overlay">
             <div style="font-weight:800;">🧠 NEURAL CORE • {{ watClock }} WAT</div>
             <div style="color:#94a3b8; margin-top:2px;">
-              {{ runningAgentCount }} active conduits pulsing • Drag to orbit, pinch to zoom
+              {{ runningAgentCount }} conduits pulsing • Swipe to spin, pinch to zoom
             </div>
             <div style="display:flex; gap:6px; margin-top:6px;">
               <button class="icon-pill-btn" style="padding:3px 8px; font-size:10px;" @click="cycleLighting">
@@ -291,7 +294,7 @@
               <div class="card-head">
                 <div>
                   <h3 class="card-title">Team Blackboard & Hiring Proposals</h3>
-                  <div class="card-sub">Broadcast instructions to your team or propose/approve new specialist roles</div>
+                  <div class="card-sub">Broadcast instructions to your team or deploy new specialists</div>
                 </div>
                 <button class="primary-btn" @click="openAgentEditor(null)">+ Create Agent</button>
               </div>
@@ -300,7 +303,7 @@
                 <input
                   v-model="teamPostInput"
                   class="form-input"
-                  placeholder="Post a directive to all agents (e.g. Prioritize Paystack B2B leads today)..."
+                  placeholder="Post a directive to all agents..."
                   @keyup.enter="postDirective"
                 />
                 <button class="primary-btn" @click="postDirective">Post</button>
@@ -399,7 +402,7 @@
 
             <div class="form-group">
               <label class="form-label">Agent Name</label>
-              <input v-model="agentForm.name" class="form-input" placeholder="e.g. Paystack B2B Closer" />
+              <input v-model="agentForm.name" class="form-input" placeholder="e.g. Court & Performance Coach" />
             </div>
 
             <div class="form-group">
@@ -413,11 +416,11 @@
 
             <div class="form-group">
               <label class="form-label">Role Title</label>
-              <input v-model="agentForm.role" class="form-input" placeholder="e.g. Lead Generation & Pitch Specialist" />
+              <input v-model="agentForm.role" class="form-input" placeholder="e.g. Indoor Volleyball Setter & Conditioning Coach" />
             </div>
 
             <div class="form-group">
-              <label class="form-label">Core Mission (Toward $10k Goal)</label>
+              <label class="form-label">Core Mission</label>
               <textarea v-model="agentForm.mission" class="form-textarea" rows="2" placeholder="Describe what this agent executes autonomously..."></textarea>
             </div>
 
@@ -428,7 +431,7 @@
 
             <div class="form-group">
               <label class="form-label">Tools (Comma-separated)</label>
-              <input v-model="agentForm.toolsStr" class="form-input" placeholder="Neon PostgreSQL, Gemini API, Paystack, GitHub" />
+              <input v-model="agentForm.toolsStr" class="form-input" placeholder="Neon PostgreSQL, Gemini API, Training Load Log" />
             </div>
 
             <div class="form-group">
@@ -438,13 +441,36 @@
 
             <div style="display:flex; justify-content:space-between; gap:8px; margin-top:14px;">
               <button v-if="agentForm.id" class="icon-pill-btn" style="color:#e11d48;" @click="removeAgent(agentForm.id)">
-                Delete Agent
+                Delete
               </button>
               <div style="display:flex; gap:8px; margin-left:auto;">
                 <button class="icon-pill-btn" @click="editingAgentModal = false">Cancel</button>
                 <button class="primary-btn" @click="saveAgentForm">Save & Activate</button>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- MODAL: CREATE NEW STUDIO IN UI -->
+        <div v-if="showStudioModal" class="modal-backdrop" @click.self="showStudioModal = false">
+          <div class="modal-card">
+            <div class="card-head">
+              <h3 class="card-title">Create New HQ Studio</h3>
+              <button class="icon-pill-btn" @click="showStudioModal = false">✕</button>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Studio Name</label>
+              <input v-model="studioForm.name" class="form-input" placeholder="e.g. Streetwear & Jersey Lab" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Focus / Business Unit</label>
+              <input v-model="studioForm.business" class="form-input" placeholder="e.g. Custom Apparel & Events" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Accent Color</label>
+              <input v-model="studioForm.color" type="color" class="form-input" style="height:40px; padding:4px;" />
+            </div>
+            <button class="primary-btn" style="width:100%;" @click="submitStudio">Create Studio</button>
           </div>
         </div>
 
@@ -535,7 +561,7 @@
           <input
             v-model="commandInput"
             class="cmd-input"
-            placeholder="Dispatch real task to an agent or studio..."
+            placeholder="Dispatch task..."
             @keyup.enter="sendCommand"
           />
           <button class="cmd-send" :disabled="isDispatching" @click="sendCommand">
