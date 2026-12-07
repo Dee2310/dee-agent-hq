@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Agent HQ // Universal Command Center</title>
+    <title>Agent HQ // Autonomous Command Center</title>
     <link rel="manifest" href="/static/manifest.json" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -13,50 +13,227 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   </head>
   <body>
-    <div id="app">
+    <div id="app" v-cloak>
       <div class="hq-shell">
-        <!-- FLOATING LIVE TOAST BANNER -->
-        <transition name="toast-slide">
-          <div v-if="toast.visible" class="hq-toast" :class="toast.type">
-            <span>{{ toast.icon }}</span>
-            <span>{{ toast.text }}</span>
-          </div>
-        </transition>
+        <!-- FLOATING TOAST -->
+        <div v-if="toast.visible" class="hq-toast" :class="toast.type">
+          <span>{{ toast.icon }}</span>
+          <span>{{ toast.text }}</span>
+        </div>
 
-        <!-- TOP HEADER BAR -->
+        <!-- TOP SAAS HEADER -->
         <header class="hq-topbar">
           <div class="hq-brand">
             <div class="hq-logo">HQ</div>
-            <div class="hq-title">AGENT HQ <span>• UNIVERSAL</span></div>
+            <div class="hq-title">
+              AGENT HQ
+              <span>{{ watClock }} WAT</span>
+            </div>
           </div>
 
           <nav class="hq-nav">
-            <button class="nav-tab" :class="{ active: activeView === 'office' }" @click="activeView = 'office'">
-              Campus
+            <button class="nav-tab" :class="{ active: activeView === 'overview' }" @click="activeView = 'overview'">
+              Overview
             </button>
-            <button class="nav-tab" :class="{ active: activeView === 'org' }" @click="activeView = 'org'">
-              Org <span class="nav-badge">{{ totalAgentCount }}</span>
+            <button class="nav-tab" :class="{ active: activeView === 'neural' }" @click="switchToNeural">
+              Neural 3D
             </button>
-            <button class="nav-tab" :class="{ active: activeView === 'tasks' }" @click="activeView = 'tasks'">
-              Tasks <span class="nav-badge">{{ tasks.length }}</span>
+            <button class="nav-tab" :class="{ active: activeView === 'team' }" @click="activeView = 'team'">
+              Team <span class="nav-badge">{{ pendingProposals.length }}</span>
             </button>
-            <button class="nav-tab" :class="{ active: activeView === 'brain' }" @click="activeView = 'brain'">
-              Brain
+            <button class="nav-tab" :class="{ active: activeView === 'portfolio' }" @click="activeView = 'portfolio'">
+              Portfolio <span class="nav-badge">{{ portfolioApps.length }}</span>
             </button>
           </nav>
 
           <div class="hq-status">
-            <button class="pin-btn" :class="{ unlocked: !!hqPin }" @click="promptForPin" title="Set HQ PIN">
+            <button class="icon-pill-btn" @click="triggerPulseNow" :disabled="isPulsing" title="Wake idle agents & run cycle now">
+              {{ isPulsing ? '...' : '⚡ Pulse' }}
+            </button>
+            <button class="icon-pill-btn" @click="promptForPin" title="Set HQ PIN">
               {{ hqPin ? '🔒' : '🔓' }}
             </button>
-            <button class="cycle-btn" @click="cycleLighting">{{ lightingLabel }}</button>
-            <div class="agent-counter">● {{ totalAgentCount }} live</div>
           </div>
         </header>
 
-        <!-- VIEW 1: 3D DAYLIGHT CITY CAMPUS -->
+        <!-- VIEW 1: MODERN SAAS COMMAND CENTER OVERVIEW -->
+        <main v-show="activeView === 'overview'" class="panel-page">
+          <div class="panel-container">
+            <!-- $10,000 REVENUE GOAL ENGINE -->
+            <section class="goal-hero">
+              <div class="goal-top">
+                <div>
+                  <div class="goal-kicker">Autonomous $10,000 Revenue Engine</div>
+                  <div class="goal-amount">
+                    ${{ totalPaidRevenue.toLocaleString() }}
+                    <span>paid • ${{ totalPipelineRevenue.toLocaleString() }} invoiced / $10,000 goal ({{ goalPercent }}%)</span>
+                  </div>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button class="icon-pill-btn" @click="showRevenueModal = true">+ Log Revenue</button>
+                  <button class="primary-btn" @click="openAgentEditor(null)">+ New Agent</button>
+                </div>
+              </div>
+
+              <div class="goal-bar-track">
+                <div class="goal-bar-fill" :style="{ width: goalPercent + '%' }"></div>
+              </div>
+
+              <div class="goal-streams">
+                <div class="stream-chip">
+                  <strong>Stream A • Paystack & WhatsApp B2B</strong>
+                  <div style="color:#cbd5e1; margin-top:3px;">
+                    Turnkey order & receipt portals for SMEs • ${{ streamARevenue.toLocaleString() }} logged
+                  </div>
+                </div>
+                <div class="stream-chip">
+                  <strong>Stream B • Global Contracts & Apps</strong>
+                  <div style="color:#cbd5e1; margin-top:3px;">
+                    Remote Python/Node/AI builds & problem-solving apps • ${{ streamBRevenue.toLocaleString() }} logged
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- TEAM EXPANSION / UPGRADE PROPOSALS BANNER -->
+            <section v-if="pendingProposals.length > 0" class="saas-card" style="border-color:#fde68a; background:#fffbeb;">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title" style="color:#92400e;">Agent Team Proposals ({{ pendingProposals.length }} Action Needed)</h3>
+                  <div class="card-sub">Your agents identified capability gaps blocking $10,000 velocity</div>
+                </div>
+              </div>
+              <div v-for="prop in pendingProposals" :key="prop.id" class="list-row" style="background:#fff;">
+                <div style="flex:1;">
+                  <div style="font-size:12.5px; font-weight:800;">
+                    {{ prop.action_type.toUpperCase() }}: {{ prop.agent_name }} ({{ prop.role }})
+                  </div>
+                  <div style="font-size:11px; color:#475569; margin-top:2px;">
+                    Proposed by <strong>{{ prop.proposed_by }}</strong> • {{ prop.reason }}
+                  </div>
+                </div>
+                <div style="display:flex; gap:6px;">
+                  <button class="primary-btn" @click="handleProposal(prop.id, true)">Approve</button>
+                  <button class="icon-pill-btn" @click="handleProposal(prop.id, false)">Dismiss</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- ACTIVE AGENTS FLEET (EDITABLE IN UI) -->
+            <section class="saas-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">Active Agents ({{ totalAgentCount }} Live • {{ runningAgentCount }} Working)</h3>
+                  <div class="card-sub">Tap any agent to edit role, mission, guardrails, or assign direct work</div>
+                </div>
+                <button class="primary-btn" @click="openAgentEditor(null)">+ New Agent</button>
+              </div>
+
+              <div v-if="totalAgentCount === 0" class="empty-hint">
+                No agents deployed yet. Tap <strong>+ New Agent</strong> above to create your first specialist right here—no code editing required.
+              </div>
+
+              <div v-else class="agents-grid">
+                <div
+                  v-for="ag in Object.values(agents)"
+                  :key="ag.id"
+                  class="agent-card"
+                  @click="openAgentEditor(ag)"
+                >
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                    <strong style="font-size:13px;">{{ ag.name }}</strong>
+                    <span class="state-badge" :class="ag.state === 'working' ? 'state-working' : 'state-idle'">
+                      {{ ag.state }} • {{ ag.progress }}%
+                    </span>
+                  </div>
+                  <div style="font-size:11px; color:#4f46e5; font-weight:700; margin-top:2px;">
+                    {{ ag.role }} • {{ rooms[ag.room]?.name || ag.room }}
+                  </div>
+                  <div style="font-size:11.5px; color:#475569; margin-top:6px; line-height:1.35;">
+                    {{ ag.task || 'Awaiting next cycle' }}
+                  </div>
+                  <div class="progress-track">
+                    <div
+                      class="progress-fill"
+                      :style="{ width: ag.progress + '%', backgroundColor: ag.color || '#4f46e5' }"
+                    ></div>
+                  </div>
+                  <div style="display:flex; justify-content:space-between; font-size:10px; color:#64748b; margin-top:6px;">
+                    <span>Done: {{ ag.tasks_completed || 0 }}</span>
+                    <span>Tap to edit ✎</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- TASK QUEUE & INTER-AGENT TEAM COMMS -->
+            <div class="saas-grid-2">
+              <!-- TASK QUEUE & APPROVALS -->
+              <section class="saas-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">Task Queue & Approvals</h3>
+                    <div class="card-sub">{{ waitingTasks.length }} awaiting approval • {{ runningTasks.length }} running</div>
+                  </div>
+                </div>
+
+                <div v-if="tasks.length === 0" class="empty-hint">
+                  No tasks queued yet. Dispatch an order below or tap <strong>⚡ Pulse</strong>.
+                </div>
+
+                <div v-for="t in tasks.slice(0, 8)" :key="t.id" class="list-row">
+                  <div style="flex:1; min-width:0;">
+                    <div style="font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                      {{ t.title }}
+                    </div>
+                    <div style="font-size:10.5px; color:#64748b; margin-top:2px;">
+                      {{ t.agent }} • {{ t.status.toUpperCase() }} ({{ t.progress || 0 }}%)
+                    </div>
+                  </div>
+                  <button v-if="t.status === 'waiting'" class="primary-btn" @click="approveTask(t.id)">
+                    Approve
+                  </button>
+                  <span v-else-if="t.status === 'done'" style="font-size:10.5px; font-weight:800; color:#059669;">
+                    ✓ DONE
+                  </span>
+                </div>
+              </section>
+
+              <!-- INTER-AGENT TEAM CHANNEL -->
+              <section class="saas-card">
+                <div class="card-head">
+                  <div>
+                    <h3 class="card-title">Inter-Agent Team Channel</h3>
+                    <div class="card-sub">Live agent-to-agent handoffs & CEO directives</div>
+                  </div>
+                  <button class="icon-pill-btn" @click="activeView = 'team'">Full Chat</button>
+                </div>
+
+                <div class="chat-feed">
+                  <div v-if="teamMessages.length === 0" class="empty-hint">
+                    Team communication log will appear here as agents hand off tasks.
+                  </div>
+                  <div
+                    v-for="m in teamMessages.slice(0, 6)"
+                    :key="m.id"
+                    class="chat-bubble"
+                    :class="{ proposal: m.kind === 'proposal' }"
+                  >
+                    <div class="chat-meta">
+                      <span>{{ m.sender }} → {{ m.recipient }}</span>
+                      <span>{{ formatUnixTime(m.timestamp) }}</span>
+                    </div>
+                    <div style="line-height:1.4;">{{ m.text }}</div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </main>
+
+        <!-- VIEW 2: 3D NEURAL BRAIN & CAMPUS -->
         <div
-          v-show="activeView === 'office'"
+          v-show="activeView === 'neural'"
           class="canvas-viewport"
           @mousedown="onPointerDown"
           @mousemove="onPointerMove"
@@ -68,7 +245,21 @@
         >
           <div ref="canvasContainer" class="canvas-viewport"></div>
 
-          <!-- Floating Studio Building Headers -->
+          <div class="hud-3d-overlay">
+            <div style="font-weight:800;">🧠 NEURAL CORE • {{ watClock }} WAT</div>
+            <div style="color:#94a3b8; margin-top:2px;">
+              {{ runningAgentCount }} active conduits pulsing • Drag to orbit, pinch to zoom
+            </div>
+            <div style="display:flex; gap:6px; margin-top:6px;">
+              <button class="icon-pill-btn" style="padding:3px 8px; font-size:10px;" @click="cycleLighting">
+                Sky: {{ lightingLabel }}
+              </button>
+              <button v-if="selectedRoomId" class="icon-pill-btn" style="padding:3px 8px; font-size:10px;" @click="clearFocus">
+                Reset View
+              </button>
+            </div>
+          </div>
+
           <div
             v-for="tag in roomTags"
             :key="tag.id"
@@ -79,294 +270,261 @@
             <div class="room-tag-top">
               <span :style="{ color: tag.color }">●</span> {{ tag.name }}
             </div>
-            <div class="room-tag-sub">{{ tag.agentCount }} agents • {{ tag.runningCount }} active</div>
+            <div class="room-tag-sub">{{ tag.agentCount }} agents • {{ tag.runningCount }} pulsing</div>
           </div>
 
-          <!-- Interactive Floating Specialist Pills -->
           <div
             v-for="pill in agentPills"
             :key="pill.id"
-            class="agent-pill interactive-pill"
+            class="agent-pill"
             :style="{ left: pill.x + 'px', top: pill.y + 'px', borderColor: pill.color }"
-            @click.stop="selectAgent(pill.id)"
+            @click.stop="openAgentEditor(agents[pill.id])"
           >
             {{ pill.name }}
           </div>
-
-          <!-- Studio Inspector Sheet -->
-          <aside v-if="selectedRoom && !selectedAgent" class="team-drawer">
-            <div class="sheet-handle"></div>
-            <div class="drawer-head">
-              <div>
-                <h3 class="drawer-title" :style="{ color: selectedRoom.color }">{{ selectedRoom.name }}</h3>
-                <div style="font-size: 10.5px; color: #475569;">
-                  {{ selectedRoom.business }} • Lead: {{ selectedRoom.lead }}
-                </div>
-              </div>
-              <button class="close-btn" @click="clearFocus">Close</button>
-            </div>
-
-            <div class="kpi-strip">
-              <div class="kpi-box">
-                <div class="kpi-val">{{ selectedRoom.stats.today }}</div>
-                <div class="kpi-lbl">Done Today</div>
-              </div>
-              <div class="kpi-box">
-                <div class="kpi-val" style="color:#16a34a">{{ roomRunningCount(selectedRoom.id) }}</div>
-                <div class="kpi-lbl">Running</div>
-              </div>
-              <div class="kpi-box">
-                <div class="kpi-val">{{ roomAgentsList(selectedRoom.id).length }}</div>
-                <div class="kpi-lbl">Specialists</div>
-              </div>
-            </div>
-
-            <div>
-              <div class="sec-label">Specialists in Studio (Tap for Job Card)</div>
-              <div v-if="roomAgentsList(selectedRoom.id).length === 0" class="empty-hint">
-                No agents checked into this studio yet.
-              </div>
-              <div
-                v-for="ag in roomAgentsList(selectedRoom.id)"
-                :key="ag.id"
-                class="agent-mini-card"
-                @click="selectAgent(ag.id)"
-              >
-                <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
-                  <span :style="{ color: ag.color }">{{ ag.name }}</span>
-                  <span style="font-size:10px; color:#475569;">{{ ag.state.toUpperCase() }}</span>
-                </div>
-                <div style="font-size:10.5px; color:#64748b; margin-top:2px;">{{ ag.task || 'Standby' }}</div>
-              </div>
-            </div>
-
-            <div v-if="selectedRoom.tools && selectedRoom.tools.length">
-              <div class="sec-label">Connected Live Tools</div>
-              <div class="tools-grid">
-                <div v-for="t in selectedRoom.tools" :key="t.name" class="tool-chip">
-                  <div style="font-weight: 700;">{{ t.name }}</div>
-                  <div class="tool-status">● {{ t.status }}</div>
-                </div>
-              </div>
-            </div>
-
-            <button class="spawn-btn" :disabled="isDispatching" @click="spawnParallelSubagents(selectedRoom.id)">
-              ⚡ {{ isDispatching ? 'Dispatching...' : 'Spawn 3 Parallel Sub-Agents' }}
-            </button>
-          </aside>
-
-          <!-- 2D City Minimap Radar -->
-          <div class="minimap-box">
-            <div class="minimap-title">CAMPUS RADAR</div>
-            <div class="minimap-canvas">
-              <div class="mm-brain" @click="clearFocus" title="Central Plaza"></div>
-              <div
-                v-for="rm in rooms"
-                :key="rm.id"
-                class="mm-room"
-                :style="{
-                  left: (50 + rm.x * 2.8) + '%',
-                  top: (50 + rm.z * 2.8) + '%',
-                  backgroundColor: rm.color
-                }"
-                @click="selectRoom(rm.id)"
-              ></div>
-            </div>
-          </div>
         </div>
 
-        <!-- INTERACTIVE AGENT JOB CARD MODAL -->
-        <div v-if="selectedAgent" class="job-modal-backdrop" @click.self="selectedAgentId = null">
-          <div class="job-card">
-            <div class="job-card-header" :style="{ borderColor: selectedAgent.color }">
-              <div>
-                <span class="job-biz-badge" :style="{ backgroundColor: selectedAgent.color }">
-                  {{ selectedAgent.business || 'Agent HQ' }}
-                </span>
-                <h2 class="job-agent-name">{{ selectedAgent.name }}</h2>
-                <div class="job-agent-role">
-                  {{ selectedAgent.role }} • {{ selectedAgent.state.toUpperCase() }} ({{ selectedAgent.progress }}%)
-                </div>
-              </div>
-              <button class="close-btn" @click="selectedAgentId = null">✕</button>
-            </div>
-
-            <div class="job-live-status">
-              <div style="display:flex; justify-content:space-between; font-size:11px; font-weight:600; margin-bottom:5px;">
-                <span>Task: {{ selectedAgent.task || 'Awaiting dispatch' }}</span>
-                <span>{{ selectedAgent.progress }}%</span>
-              </div>
-              <div class="skill-bar">
-                <div
-                  class="skill-fill"
-                  :style="{ width: selectedAgent.progress + '%', backgroundColor: selectedAgent.color }"
-                ></div>
-              </div>
-            </div>
-
-            <div class="job-section">
-              <div class="job-sec-title">1. MISSION</div>
-              <p class="job-sec-body">
-                {{ selectedAgent.mission || 'No custom mission string reported by this agent yet.' }}
-              </p>
-            </div>
-
-            <div class="job-section">
-              <div class="job-sec-title">2. TOOLS & PERMISSIONS</div>
-              <div v-if="selectedAgent.tools && selectedAgent.tools.length" class="job-tools-wrap">
-                <span v-for="tool in selectedAgent.tools" :key="tool" class="job-tool-pill">
-                  {{ tool }}
-                </span>
-              </div>
-              <p v-else class="job-sec-body" style="color:#64748b;">
-                No tools declared in live telemetry payload yet.
-              </p>
-            </div>
-
-            <div class="job-rule-box">
-              <div class="job-rule-title">3. THE RULE (HARD GUARDRAIL)</div>
-              <p class="job-rule-body">
-                {{ selectedAgent.rule || 'Never executes external publishing, messaging, or financial mutations without Dee’s approval.' }}
-              </p>
-            </div>
-
-            <button class="spawn-btn" @click="focusCommandOnAgent(selectedAgent)">
-              💬 Send Direct Order to {{ selectedAgent.name }}
-            </button>
-          </div>
-        </div>
-
-        <!-- VIEW 2: HOLDING ORG CHART -->
-        <div v-if="activeView === 'org'" class="panel-page">
+        <!-- VIEW 3: TEAM COMMS & HIRING PROPOSALS -->
+        <main v-show="activeView === 'team'" class="panel-page">
           <div class="panel-container">
-            <div class="task-section">
-              <div style="display:flex; justify-content:space-between; align-items:center;">
+            <section class="saas-card">
+              <div class="card-head">
                 <div>
-                  <div style="font-size:16px; font-weight:800;">Dee Holding • Live Org Chart</div>
-                  <p style="font-size:11.5px; color:#475569; margin:4px 0 0 0;">
-                    Tap any specialist to view their Job Card or send them a direct command.
-                  </p>
+                  <h3 class="card-title">Team Blackboard & Hiring Proposals</h3>
+                  <div class="card-sub">Broadcast instructions to your team or propose/approve new specialist roles</div>
                 </div>
-                <button class="close-btn" @click="promptForPin">{{ hqPin ? '🔒 PIN Set' : '🔓 Set PIN' }}</button>
+                <button class="primary-btn" @click="openAgentEditor(null)">+ Create Agent</button>
               </div>
-            </div>
 
-            <div v-if="totalAgentCount === 0" class="task-section" style="text-align:center; padding:28px;">
-              <div style="font-size:13px; font-weight:700; color:#475569;">No live agents connected yet</div>
-              <p style="font-size:11px; color:#64748b; margin-top:4px;">
-                Use the command bar below to dispatch your first task or run a workflow.
-              </p>
-            </div>
-
-            <div v-for="rm in activeRooms" :key="rm.id" class="task-section">
-              <div class="sec-label" :style="{ color: rm.color }">
-                ● {{ rm.name }} ({{ rm.business }})
+              <div style="display:flex; gap:8px; margin-bottom:14px;">
+                <input
+                  v-model="teamPostInput"
+                  class="form-input"
+                  placeholder="Post a directive to all agents (e.g. Prioritize Paystack B2B leads today)..."
+                  @keyup.enter="postDirective"
+                />
+                <button class="primary-btn" @click="postDirective">Post</button>
               </div>
-              <div class="org-grid">
+
+              <div class="chat-feed" style="max-height:none;">
+                <div v-if="teamMessages.length === 0" class="empty-hint">No team messages yet.</div>
                 <div
-                  v-for="ag in roomAgentsList(rm.id)"
-                  :key="ag.id"
-                  class="org-agent-card"
-                  @click="selectAgent(ag.id)"
+                  v-for="m in teamMessages"
+                  :key="m.id"
+                  class="chat-bubble"
+                  :class="{ proposal: m.kind === 'proposal' }"
                 >
+                  <div class="chat-meta">
+                    <span>{{ m.sender }} → {{ m.recipient }}</span>
+                    <span>{{ formatUnixTime(m.timestamp) }}</span>
+                  </div>
+                  <div>{{ m.text }}</div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+
+        <!-- VIEW 4: PROBLEM-SOLVING APPS PORTFOLIO & REVENUE LEDGER -->
+        <main v-show="activeView === 'portfolio'" class="panel-page">
+          <div class="panel-container">
+            <section class="saas-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">Real-World Problem-Solving Apps Portfolio</h3>
+                  <div class="card-sub">Every app solving a concrete operational problem—tracked live in PostgreSQL</div>
+                </div>
+                <button class="primary-btn" @click="showPortfolioModal = true">+ Add App</button>
+              </div>
+
+              <div v-if="portfolioApps.length === 0" class="empty-hint">
+                No portfolio apps logged yet. Tap <strong>+ Add App</strong> to register your Paystack order portal, ClipOrbit, or next problem-solving app.
+              </div>
+
+              <div class="agents-grid">
+                <div v-for="appItem in portfolioApps" :key="appItem.id" class="agent-card" style="cursor:default;">
                   <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <strong style="font-size:12.5px;">{{ ag.name }}</strong>
-                    <span class="status-dot-pill" :style="{ color: ag.color }">
-                      {{ ag.state }} • {{ ag.progress }}%
-                    </span>
+                    <strong style="font-size:13.5px;">{{ appItem.name }}</strong>
+                    <span class="state-badge state-working">{{ appItem.status }}</span>
                   </div>
-                  <div style="font-size:10.5px; color:#475569; margin-top:2px;">{{ ag.role }}</div>
-                  <div style="font-size:10px; color:#64748b; margin-top:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                    {{ ag.task || 'Standby' }}
+                  <div style="font-size:11.5px; color:#334155; margin-top:6px;">
+                    <strong>Problem Solved:</strong> {{ appItem.problem_solved }}
+                  </div>
+                  <div style="font-size:10.5px; color:#64748b; margin-top:6px;">
+                    Stack: {{ appItem.stack }}
+                  </div>
+                  <div style="display:flex; gap:10px; margin-top:8px; font-size:11px; font-weight:700;">
+                    <a v-if="appItem.live_url" :href="appItem.live_url" target="_blank" style="color:#4f46e5;">Live App ↗</a>
+                    <a v-if="appItem.repo_url" :href="appItem.repo_url" target="_blank" style="color:#0284c7;">GitHub ↗</a>
                   </div>
                 </div>
+              </div>
+            </section>
+
+            <section class="saas-card">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">$10,000 Revenue Ledger ({{ revenueEntries.length }} Entries)</h3>
+                  <div class="card-sub">Verified invoices and paid client milestones</div>
+                </div>
+                <button class="primary-btn" @click="showRevenueModal = true">+ Log Revenue</button>
+              </div>
+
+              <div v-if="revenueEntries.length === 0" class="empty-hint">
+                $0 logged so far. Every invoice or payment you log here updates your $10,000 goal bar and alerts your phone.
+              </div>
+
+              <div v-for="rev in revenueEntries" :key="rev.id" class="list-row">
+                <div>
+                  <div style="font-size:12.5px; font-weight:800;">
+                    {{ rev.client_or_source }} — ${{ Number(rev.amount_usd).toLocaleString() }}
+                  </div>
+                  <div style="font-size:11px; color:#64748b;">{{ rev.stream }} • {{ rev.notes || 'Milestone' }}</div>
+                </div>
+                <span class="state-badge" :class="rev.status === 'paid' ? 'state-working' : 'state-idle'">
+                  {{ rev.status }}
+                </span>
+              </div>
+            </section>
+          </div>
+        </main>
+
+        <!-- MODAL: CREATE / EDIT AGENT IN UI -->
+        <div v-if="editingAgentModal" class="modal-backdrop" @click.self="editingAgentModal = false">
+          <div class="modal-card">
+            <div class="card-head">
+              <h3 class="card-title">{{ agentForm.id ? 'Edit Agent: ' + agentForm.name : 'Deploy New Autonomous Agent' }}</h3>
+              <button class="icon-pill-btn" @click="editingAgentModal = false">✕</button>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Agent Name</label>
+              <input v-model="agentForm.name" class="form-input" placeholder="e.g. Paystack B2B Closer" />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Department / Studio</label>
+              <select v-model="agentForm.room" class="form-select">
+                <option v-for="rm in Object.values(rooms)" :key="rm.id" :value="rm.id">
+                  {{ rm.name }} — {{ rm.business }}
+                </option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Role Title</label>
+              <input v-model="agentForm.role" class="form-input" placeholder="e.g. Lead Generation & Pitch Specialist" />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Core Mission (Toward $10k Goal)</label>
+              <textarea v-model="agentForm.mission" class="form-textarea" rows="2" placeholder="Describe what this agent executes autonomously..."></textarea>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Active Task Right Now</label>
+              <input v-model="agentForm.task" class="form-input" placeholder="Current task..." />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Tools (Comma-separated)</label>
+              <input v-model="agentForm.toolsStr" class="form-input" placeholder="Neon PostgreSQL, Gemini API, Paystack, GitHub" />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Hard Guardrail Rule</label>
+              <input v-model="agentForm.rule" class="form-input" />
+            </div>
+
+            <div style="display:flex; justify-content:space-between; gap:8px; margin-top:14px;">
+              <button v-if="agentForm.id" class="icon-pill-btn" style="color:#e11d48;" @click="removeAgent(agentForm.id)">
+                Delete Agent
+              </button>
+              <div style="display:flex; gap:8px; margin-left:auto;">
+                <button class="icon-pill-btn" @click="editingAgentModal = false">Cancel</button>
+                <button class="primary-btn" @click="saveAgentForm">Save & Activate</button>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- VIEW 3: TASK BOARD -->
-        <div v-if="activeView === 'tasks'" class="panel-page">
-          <div class="panel-container">
-            <div class="task-section">
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <div class="sec-label" style="color:#d97706; margin:0;">
-                  ● Waiting For Your Approval ({{ waitingTasks.length }})
-                </div>
-                <button class="close-btn" @click="promptForPin">{{ hqPin ? '🔒 PIN Set' : '🔓 Set PIN' }}</button>
-              </div>
-              <div v-if="waitingTasks.length === 0" class="empty-hint">No pending approvals right now.</div>
-              <div v-for="t in waitingTasks" :key="t.id" class="task-card">
-                <div>
-                  <div style="font-size: 12.5px; font-weight: 700;">{{ t.title }}</div>
-                  <div style="font-size: 10.5px; color: #475569;">{{ t.room.toUpperCase() }} • {{ t.agent }}</div>
-                </div>
-                <button class="approve-btn" @click="approveTask(t.id)">{{ t.action || 'Approve' }}</button>
-              </div>
+        <!-- MODAL: LOG REVENUE -->
+        <div v-if="showRevenueModal" class="modal-backdrop" @click.self="showRevenueModal = false">
+          <div class="modal-card">
+            <div class="card-head">
+              <h3 class="card-title">Log Revenue Toward $10,000 Goal</h3>
+              <button class="icon-pill-btn" @click="showRevenueModal = false">✕</button>
             </div>
-
-            <div class="task-section">
-              <div class="sec-label" style="color:#2563eb">● Running Now ({{ runningTasks.length }})</div>
-              <div v-if="runningTasks.length === 0" class="empty-hint">No active tasks running.</div>
-              <div v-for="t in runningTasks" :key="t.id" class="task-card">
-                <div style="flex:1">
-                  <div style="font-size: 12.5px; font-weight: 700;">{{ t.title }}</div>
-                  <div style="font-size: 10.5px; color: #475569; margin-bottom: 5px;">
-                    {{ t.room.toUpperCase() }} • {{ t.agent }} ({{ t.progress }}%)
-                  </div>
-                  <div class="skill-bar">
-                    <div class="skill-fill" :style="{ width: t.progress + '%', backgroundColor: '#2563eb' }"></div>
-                  </div>
-                </div>
-              </div>
+            <div class="form-group">
+              <label class="form-label">Client or Revenue Source</label>
+              <input v-model="revenueForm.client_or_source" class="form-input" placeholder="e.g. Lagos Retail Store — Paystack Portal" />
             </div>
-
-            <div class="task-section">
-              <div class="sec-label" style="color:#16a34a">● Done Today ({{ doneTasks.length }})</div>
-              <div v-if="doneTasks.length === 0" class="empty-hint">No tasks completed yet today.</div>
-              <div v-for="t in doneTasks" :key="t.id" class="task-card">
-                <div>
-                  <div style="font-size: 12px; font-weight: 600;">{{ t.title }}</div>
-                  <div style="font-size: 10px; color: #64748b;">{{ t.agent }} • {{ t.time }}</div>
-                </div>
-                <span style="font-size: 10px; color: #16a34a; font-weight: 700;">✓ DONE</span>
-              </div>
+            <div class="form-group">
+              <label class="form-label">Revenue Stream</label>
+              <select v-model="revenueForm.stream" class="form-select">
+                <option>Stream A: Paystack & WhatsApp B2B Automation</option>
+                <option>Stream B: Global Remote Contract / Problem-Solving App</option>
+              </select>
             </div>
+            <div class="form-group">
+              <label class="form-label">Amount (USD Equivalent)</label>
+              <input v-model.number="revenueForm.amount_usd" type="number" min="1" class="form-input" placeholder="350" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Status</label>
+              <select v-model="revenueForm.status" class="form-select">
+                <option value="paid">Paid (Settled)</option>
+                <option value="invoiced">Invoiced / Pipeline</option>
+              </select>
+            </div>
+            <button class="primary-btn" style="width:100%;" @click="submitRevenue">Save Revenue Entry</button>
           </div>
         </div>
 
-        <!-- VIEW 4: THE BRAIN -->
-        <div v-if="activeView === 'brain'" class="panel-page">
-          <div class="panel-container">
-            <div class="task-section">
-              <div style="font-size: 16px; font-weight: 800; color: #0284c7;">
-                THE BRAIN • {{ brain.notes_count.toLocaleString() }} Shared Memory Notes
-              </div>
-              <p style="font-size: 11px; color: #475569; margin: 4px 0 0 0;">
-                Live knowledge graph populated automatically as your agents execute orders.
-              </p>
+        <!-- MODAL: ADD PORTFOLIO APP -->
+        <div v-if="showPortfolioModal" class="modal-backdrop" @click.self="showPortfolioModal = false">
+          <div class="modal-card">
+            <div class="card-head">
+              <h3 class="card-title">Add Problem-Solving App to Portfolio</h3>
+              <button class="icon-pill-btn" @click="showPortfolioModal = false">✕</button>
             </div>
-
-            <div class="task-section">
-              <div class="sec-label">Live Execution & Memory Log</div>
-              <div v-if="brain.recent_memories.length === 0" class="empty-hint">
-                No live memories recorded yet.
-              </div>
-              <div v-for="mem in brain.recent_memories" :key="mem.id" class="task-card">
-                <div>
-                  <div style="font-size: 10px; font-weight: 700; color: #2563eb;">{{ mem.source }}</div>
-                  <div style="font-size: 12px; margin-top: 2px;">{{ mem.text }}</div>
-                </div>
-              </div>
+            <div class="form-group">
+              <label class="form-label">App Name</label>
+              <input v-model="portfolioForm.name" class="form-input" placeholder="e.g. Paystack WhatsApp Order & Receipt Engine" />
             </div>
+            <div class="form-group">
+              <label class="form-label">Real-World Problem Solved</label>
+              <textarea v-model="portfolioForm.problem_solved" class="form-textarea" rows="2" placeholder="Eliminates manual bank transfer confirmation and lost DM orders for merchants."></textarea>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Tech Stack</label>
+              <input v-model="portfolioForm.stack" class="form-input" placeholder="Node.js, Express, PostgreSQL, Paystack Webhooks, Render" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Live Deployment URL</label>
+              <input v-model="portfolioForm.live_url" class="form-input" placeholder="https://paystack-order-demo.onrender.com" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">GitHub Repository URL</label>
+              <input v-model="portfolioForm.repo_url" class="form-input" placeholder="https://github.com/Dee2310/..." />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Stage</label>
+              <select v-model="portfolioForm.status" class="form-select">
+                <option value="live">Live in Production</option>
+                <option value="monetizing">Monetizing (Active Clients)</option>
+                <option value="building">In Active Build</option>
+              </select>
+            </div>
+            <button class="primary-btn" style="width:100%;" @click="submitPortfolioApp">Add to Portfolio</button>
           </div>
         </div>
 
-        <!-- BOTTOM COMMAND BAR (SUPPORTS @AGENT & @STUDIO + SAFE-AREA) -->
+        <!-- BOTTOM COMMAND DOCK -->
         <div class="command-dock">
           <select v-model="commandTarget" class="cmd-select">
             <optgroup label="Studios">
-              <option v-for="rm in rooms" :key="rm.id" :value="rm.id">{{ rm.name }}</option>
+              <option v-for="rm in Object.values(rooms)" :key="rm.id" :value="rm.id">{{ rm.name }}</option>
             </optgroup>
             <optgroup v-if="totalAgentCount > 0" label="Direct Agents">
               <option v-for="ag in Object.values(agents)" :key="ag.id" :value="'agent:' + ag.id">
@@ -375,14 +533,13 @@
             </optgroup>
           </select>
           <input
-            ref="cmdInputRef"
             v-model="commandInput"
             class="cmd-input"
-            placeholder="Tell your agents what to do..."
+            placeholder="Dispatch real task to an agent or studio..."
             @keyup.enter="sendCommand"
           />
           <button class="cmd-send" :disabled="isDispatching" @click="sendCommand">
-            {{ isDispatching ? '...' : 'Dispatch' }}
+            {{ isDispatching ? '...' : 'Run' }}
           </button>
         </div>
       </div>

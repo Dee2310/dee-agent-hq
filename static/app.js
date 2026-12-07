@@ -1,41 +1,98 @@
 import { Office3DScene } from '/static/office3d.js';
 
-const { createApp, ref, computed, onMounted, onUnmounted } = Vue;
+const { createApp, ref, computed, onMounted, onUnmounted, nextTick } = Vue;
 
 createApp({
   setup() {
     const canvasContainer = ref(null);
-    const cmdInputRef = ref(null);
-    const activeView = ref('office');
+    const activeView = ref('overview');
     const rooms = ref({});
     const agents = ref({});
-    const brain = ref({ notes_count: 0, recent_memories: [] });
+    const brain = ref({ notes_count: 0, recent_memories: [], revenue_goal_usd: 10000 });
     const tasks = ref([]);
+    const teamMessages = ref([]);
+    const proposals = ref([]);
+    const revenueEntries = ref([]);
+    const portfolioApps = ref([]);
+
     const selectedRoomId = ref(null);
-    const selectedAgentId = ref(null);
-    const commandTarget = ref('cliporbit');
+    const commandTarget = ref('paystack');
     const commandInput = ref('');
+    const teamPostInput = ref('');
     const roomTags = ref([]);
     const agentPills = ref([]);
     const lightingMode = ref('auto');
     const hqPin = ref(localStorage.getItem('agent_hq_pin') || '');
     const isDispatching = ref(false);
+    const isPulsing = ref(false);
+    const watClock = ref('');
     const toast = ref({ visible: false, text: '', type: 'info', icon: '⚡' });
+
+    // Modals & Forms
+    const editingAgentModal = ref(false);
+    const showRevenueModal = ref(false);
+    const showPortfolioModal = ref(false);
+
+    const agentForm = ref({
+      id: '',
+      name: '',
+      room: 'paystack',
+      role: '',
+      mission: '',
+      task: '',
+      toolsStr: 'Neon PostgreSQL, Gemini API',
+      rule: "Never execute external sends, deploys, or financial mutations without Dee's approval."
+    });
+
+    const revenueForm = ref({
+      client_or_source: '',
+      stream: 'Stream A: Paystack & WhatsApp B2B Automation',
+      amount_usd: 350,
+      status: 'paid',
+      notes: ''
+    });
+
+    const portfolioForm = ref({
+      name: '',
+      problem_solved: '',
+      stack: 'Node.js, Express, PostgreSQL, Paystack, Render',
+      live_url: '',
+      repo_url: '',
+      status: 'live'
+    });
 
     let office3d = null;
     let animationFrameId = null;
+    let clockInterval = null;
     let ws = null;
     let isDragging = false;
     let prevX = 0;
     let initialPinchDist = null;
     let toastTimer = null;
 
+    const updateWatClock = () => {
+      try {
+        watClock.value = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Africa/Lagos',
+          weekday: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true
+        }).format(new Date());
+      } catch {
+        watClock.value = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+      if (office3d && lightingMode.value === 'auto') {
+        office3d.syncRealTimeEnvironment();
+      }
+    };
+
     const showToast = (text, type = 'success', icon = '⚡') => {
       toast.value = { visible: true, text, type, icon };
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => {
         toast.value.visible = false;
-      }, 4000);
+      }, 3800);
     };
 
     const promptForPin = () => {
@@ -43,73 +100,236 @@ createApp({
       if (entered !== null && entered.trim()) {
         hqPin.value = entered.trim();
         localStorage.setItem('agent_hq_pin', hqPin.value);
-        showToast('PIN saved on this device', 'success', '🔒');
+        showToast('HQ PIN saved on this device', 'success', '🔒');
         return true;
       }
       return false;
     };
 
-    const authHeaders = () => ({
-      'Content-Type': 'application/json',
-      'X-HQ-PIN': hqPin.value
-    });
+    const apiPost = async (url, bodyObj = {}, method = 'POST') => {
+      let resp = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-HQ-PIN': hqPin.value
+        },
+        body: method === 'DELETE' ? undefined : JSON.stringify(bodyObj)
+      });
+      if (resp.status === 403 && promptForPin()) {
+        resp = await fetch(url, {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-HQ-PIN': hqPin.value
+          },
+          body: method === 'DELETE' ? undefined : JSON.stringify(bodyObj)
+        });
+      }
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        showToast(data.error || 'Request failed', 'error', '⚠️');
+        return null;
+      }
+      return data;
+    };
 
-    const selectedRoom = computed(() =>
-      selectedRoomId.value ? rooms.value[selectedRoomId.value] : null
-    );
-    const selectedAgent = computed(() =>
-      selectedAgentId.value ? agents.value[selectedAgentId.value] : null
-    );
-
+    // Computed Metrics
     const totalAgentCount = computed(() => Object.keys(agents.value).length);
     const runningAgentCount = computed(() =>
       Object.values(agents.value).filter((a) => a.state === 'working').length
     );
-
-    const activeRooms = computed(() =>
-      Object.values(rooms.value).filter((rm) =>
-        Object.values(agents.value).some((a) => a.room === rm.id)
-      )
-    );
-
-    const roomAgentsList = (roomId) =>
-      Object.values(agents.value).filter((a) => a.room === roomId);
-
-    const roomRunningCount = (roomId) =>
-      Object.values(agents.value).filter((a) => a.room === roomId && a.state === 'working').length;
-
     const runningTasks = computed(() => tasks.value.filter((t) => t.status === 'running'));
     const waitingTasks = computed(() => tasks.value.filter((t) => t.status === 'waiting'));
-    const doneTasks = computed(() => tasks.value.filter((t) => t.status === 'done'));
+    const pendingProposals = computed(() => proposals.value.filter((p) => p.status === 'pending'));
 
-    const resolveMood = () => {
-      if (lightingMode.value !== 'auto') return lightingMode.value;
-      const hr = new Date().getHours();
-      if (hr >= 6 && hr < 17) return 'day';
-      if (hr >= 17 && hr < 20) return 'dusk';
-      return 'night';
-    };
-
-    const lightingLabel = computed(() =>
-      lightingMode.value === 'auto'
-        ? `AUTO • ${resolveMood().toUpperCase()}`
-        : lightingMode.value.toUpperCase()
+    const totalPaidRevenue = computed(() =>
+      revenueEntries.value
+        .filter((r) => r.status === 'paid')
+        .reduce((sum, r) => sum + Number(r.amount_usd || 0), 0)
+    );
+    const totalPipelineRevenue = computed(() =>
+      revenueEntries.value
+        .filter((r) => r.status !== 'paid')
+        .reduce((sum, r) => sum + Number(r.amount_usd || 0), 0)
+    );
+    const streamARevenue = computed(() =>
+      revenueEntries.value
+        .filter((r) => (r.stream || '').includes('Stream A'))
+        .reduce((sum, r) => sum + Number(r.amount_usd || 0), 0)
+    );
+    const streamBRevenue = computed(() =>
+      revenueEntries.value
+        .filter((r) => !(r.stream || '').includes('Stream A'))
+        .reduce((sum, r) => sum + Number(r.amount_usd || 0), 0)
+    );
+    const goalPercent = computed(() =>
+      Math.min(100, Math.round((totalPaidRevenue.value / 10000) * 100))
     );
 
+    const lightingLabel = computed(() => lightingMode.value.toUpperCase());
     const cycleLighting = () => {
       const order = ['auto', 'day', 'dusk', 'night'];
       lightingMode.value = order[(order.indexOf(lightingMode.value) + 1) % order.length];
-      if (office3d) office3d.setLightingMood(resolveMood());
+      if (office3d) office3d.setLightingMood(lightingMode.value);
     };
 
-    const clampRadius = (r) => Math.max(9, Math.min(46, r));
+    const formatUnixTime = (ts) => {
+      if (!ts) return 'Just now';
+      try {
+        return new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Africa/Lagos',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true
+        }).format(new Date(ts * 1000));
+      } catch {
+        return 'Now';
+      }
+    };
+
+    // UI CRUD Actions
+    const openAgentEditor = (ag) => {
+      if (ag) {
+        agentForm.value = {
+          id: ag.id,
+          name: ag.name,
+          room: ag.room || 'paystack',
+          role: ag.role || '',
+          mission: ag.mission || '',
+          task: ag.task || '',
+          toolsStr: (ag.tools || []).join(', '),
+          rule: ag.rule || "Never execute external sends, deploys, or financial mutations without Dee's approval."
+        };
+      } else {
+        agentForm.value = {
+          id: '',
+          name: '',
+          room: 'paystack',
+          role: 'B2B Automation Specialist',
+          mission: 'Find SMEs needing Paystack + WhatsApp order automation and queue tailored pitches.',
+          task: 'Scan Nigerian retail & logistics businesses for WhatsApp order bottlenecks',
+          toolsStr: 'Neon PostgreSQL, Gemini API, Paystack',
+          rule: "Never execute external sends, deploys, or financial mutations without Dee's approval."
+        };
+      }
+      editingAgentModal.value = true;
+    };
+
+    const saveAgentForm = async () => {
+      if (!agentForm.value.name.trim()) {
+        showToast('Enter an agent name first', 'error', '⚠️');
+        return;
+      }
+      const res = await apiPost('/api/agents', {
+        id: agentForm.value.id || undefined,
+        name: agentForm.value.name,
+        room: agentForm.value.room,
+        role: agentForm.value.role,
+        mission: agentForm.value.mission,
+        task: agentForm.value.task,
+        tools: agentForm.value.toolsStr,
+        rule: agentForm.value.rule,
+        state: 'working'
+      });
+      if (res) {
+        editingAgentModal.value = false;
+        showToast(`Agent "${res.agent.name}" active!`, 'success', '🧠');
+      }
+    };
+
+    const removeAgent = async (agentId) => {
+      const res = await apiPost(`/api/agents/${agentId}`, {}, 'DELETE');
+      if (res) {
+        editingAgentModal.value = false;
+        if (office3d) office3d.removeAgentMesh(agentId);
+        showToast('Agent removed', 'info', '🗑️');
+      }
+    };
+
+    const handleProposal = async (proposalId, approve) => {
+      const res = await apiPost('/api/proposals/resolve', { proposal_id: proposalId, approve });
+      if (res) {
+        showToast(approve ? 'Approved & spawned specialist!' : 'Proposal dismissed', 'success', '✅');
+      }
+    };
+
+    const triggerPulseNow = async () => {
+      isPulsing.value = true;
+      try {
+        const res = await apiPost('/api/cron/pulse', {});
+        if (res) {
+          showToast(
+            res.alerts?.length
+              ? `Pulse complete: ${res.alerts.length} team actions`
+              : 'All agents checked & working!',
+            'success',
+            '⚡'
+          );
+        }
+      } finally {
+        isPulsing.value = false;
+      }
+    };
+
+    const postDirective = async () => {
+      if (!teamPostInput.value.trim()) return;
+      const res = await apiPost('/api/team/message', { text: teamPostInput.value });
+      if (res) {
+        teamPostInput.value = '';
+        showToast('Posted to Team Channel', 'success', '📢');
+      }
+    };
+
+    const submitRevenue = async () => {
+      const res = await apiPost('/api/revenue', revenueForm.value);
+      if (res) {
+        showRevenueModal.value = false;
+        revenueForm.value.client_or_source = '';
+        showToast(`Logged +$${res.entry.amount_usd} toward $10k!`, 'success', '💰');
+      }
+    };
+
+    const submitPortfolioApp = async () => {
+      const res = await apiPost('/api/portfolio', portfolioForm.value);
+      if (res) {
+        showPortfolioModal.value = false;
+        portfolioForm.value.name = '';
+        portfolioForm.value.problem_solved = '';
+        showToast(`Added "${res.app.name}" to Portfolio`, 'success', '🚀');
+      }
+    };
+
+    const sendCommand = async () => {
+      const text = commandInput.value.trim();
+      if (!text) return;
+      isDispatching.value = true;
+      try {
+        const res = await apiPost('/api/command', { prompt: text, room: commandTarget.value });
+        if (res) {
+          commandInput.value = '';
+          showToast(res.message || 'Dispatched!', 'success', '🚀');
+        }
+      } finally {
+        isDispatching.value = false;
+      }
+    };
+
+    const approveTask = async (taskId) => {
+      const res = await apiPost('/api/tasks/approve', { task_id: taskId });
+      if (res) {
+        showToast(res.detail || 'Approved!', 'success', '✅');
+      }
+    };
+
+    // 3D Camera Controls (Smooth Target Updates)
+    const clampRadius = (r) => Math.max(10, Math.min(46, r));
     const onWheel = (e) => {
-      if (office3d) office3d.cameraRadius = clampRadius(office3d.cameraRadius + e.deltaY * 0.02);
+      if (office3d) office3d.targetCameraRadius = clampRadius(office3d.targetCameraRadius + e.deltaY * 0.02);
     };
     const onPointerDown = (e) => { isDragging = true; prevX = e.clientX; };
     const onPointerMove = (e) => {
       if (!isDragging || !office3d) return;
-      office3d.cameraAngle -= (e.clientX - prevX) * 0.006;
+      office3d.targetCameraAngle -= (e.clientX - prevX) * 0.007;
       prevX = e.clientX;
     };
     const onPointerUp = () => { isDragging = false; };
@@ -128,147 +348,49 @@ createApp({
     const onTouchMove = (e) => {
       if (!office3d) return;
       if (e.touches.length === 1 && isDragging) {
-        office3d.cameraAngle -= (e.touches[0].clientX - prevX) * 0.008;
+        office3d.targetCameraAngle -= (e.touches[0].clientX - prevX) * 0.009;
         prevX = e.touches[0].clientX;
       } else if (e.touches.length === 2 && initialPinchDist) {
         const d = getTouchDist(e.touches[0], e.touches[1]);
-        office3d.cameraRadius = clampRadius(office3d.cameraRadius + (initialPinchDist - d) * 0.07);
+        office3d.targetCameraRadius = clampRadius(office3d.targetCameraRadius + (initialPinchDist - d) * 0.07);
         initialPinchDist = d;
       }
     };
     const onTouchEnd = () => { isDragging = false; initialPinchDist = null; };
 
     const selectRoom = (roomId) => {
-      selectedAgentId.value = null;
       selectedRoomId.value = roomId;
       commandTarget.value = roomId;
-      if (office3d) office3d.cameraRadius = 15.5;
-    };
-
-    const selectAgent = (agentId) => {
-      selectedAgentId.value = agentId;
-      const ag = agents.value[agentId];
-      if (ag && ag.room) {
-        selectedRoomId.value = ag.room;
-        if (office3d) office3d.cameraRadius = 14.5;
-      }
-    };
-
-    const focusCommandOnAgent = (ag) => {
-      selectedAgentId.value = null;
-      activeView.value = 'office';
-      commandTarget.value = `agent:${ag.id}`;
-      setTimeout(() => {
-        if (cmdInputRef.value) cmdInputRef.value.focus();
-      }, 100);
+      if (office3d) office3d.targetCameraRadius = 15.5;
     };
 
     const clearFocus = () => {
       selectedRoomId.value = null;
-      selectedAgentId.value = null;
-      if (office3d) office3d.cameraRadius = 31;
+      if (office3d) office3d.targetCameraRadius = 30;
+    };
+
+    const switchToNeural = async () => {
+      activeView.value = 'neural';
+      await nextTick();
+      if (office3d) office3d.resize();
     };
 
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate);
-      if (activeView.value !== 'office' || !office3d) return;
-      office3d.renderFrame(Date.now(), selectedRoom.value, rooms.value, agents.value);
+      if (activeView.value !== 'neural' || !office3d) return;
+      const selRoom = selectedRoomId.value ? rooms.value[selectedRoomId.value] : null;
+      office3d.renderFrame(performance.now(), selRoom, rooms.value, agents.value);
       const projected = office3d.projectLabels(rooms.value, agents.value);
       roomTags.value = projected.roomTags;
       agentPills.value = projected.agentPills;
     };
 
-    const sendCommand = async () => {
-      const text = commandInput.value.trim();
-      if (!text) {
-        showToast('Type an instruction for your agents first', 'error', '✍️');
-        return;
-      }
-
-      isDispatching.value = true;
-      try {
-        let resp = await fetch('/api/command', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ prompt: text, room: commandTarget.value })
-        });
-
-        if (resp.status === 403) {
-          const ok = promptForPin();
-          if (!ok) {
-            showToast('PIN required to dispatch commands', 'error', '🔒');
-            return;
-          }
-          resp = await fetch('/api/command', {
-            method: 'POST',
-            headers: authHeaders(),
-            body: JSON.stringify({ prompt: text, room: commandTarget.value })
-          });
-        }
-
-        const data = await resp.json();
-        if (!resp.ok) {
-          showToast(data.error || 'Dispatch failed', 'error', '⚠️');
-          return;
-        }
-
-        commandInput.value = '';
-        showToast(data.message || 'Command dispatched!', data.triggered ? 'success' : 'info', '🚀');
-
-        if (!commandTarget.value.startsWith('agent:')) {
-          selectRoom(commandTarget.value);
-        }
-      } catch {
-        showToast('Network error reaching Agent HQ', 'error', '📡');
-      } finally {
-        isDispatching.value = false;
-      }
-    };
-
-    const spawnParallelSubagents = async (roomId) => {
-      isDispatching.value = true;
-      try {
-        let resp = await fetch('/api/command', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ prompt: 'Parallel batch execution', room: roomId })
-        });
-        if (resp.status === 403 && promptForPin()) {
-          resp = await fetch('/api/command', {
-            method: 'POST',
-            headers: authHeaders(),
-            body: JSON.stringify({ prompt: 'Parallel batch execution', room: roomId })
-          });
-        }
-        const data = await resp.json();
-        if (resp.ok) {
-          showToast(data.message || 'Spawned 3 sub-agents', 'success', '⚡');
-        } else {
-          showToast(data.error || 'Unable to spawn', 'error', '🔒');
-        }
-      } finally {
-        isDispatching.value = false;
-      }
-    };
-
-    const approveTask = async (taskId) => {
-      let resp = await fetch('/api/tasks/approve', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ task_id: taskId })
-      });
-      if (resp.status === 403 && promptForPin()) {
-        resp = await fetch('/api/tasks/approve', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ task_id: taskId })
-        });
-      }
-      const data = await resp.json();
-      if (resp.ok) {
-        showToast(data.detail || 'Approved & dispatched!', 'success', '✅');
-      } else {
-        showToast(data.error || 'Approval failed', 'error', '🔒');
+    const syncSceneEntities = () => {
+      if (!office3d) return;
+      Object.values(rooms.value).forEach((rm) => office3d.createRoom(rm));
+      Object.values(agents.value).forEach((ag) => office3d.ensureAgent(ag, rooms.value));
+      for (const existingId of Object.keys(office3d.agentMeshes)) {
+        if (!agents.value[existingId]) office3d.removeAgentMesh(existingId);
       }
     };
 
@@ -280,30 +402,19 @@ createApp({
         let data;
         try { data = JSON.parse(event.data); } catch { return; }
 
+        if (data.rooms) rooms.value = data.rooms;
+        if (data.agents) agents.value = data.agents;
         if (data.brain) brain.value = data.brain;
         if (data.tasks) tasks.value = data.tasks;
-
-        if (data.type === 'INITIAL_STATE') {
-          rooms.value = data.rooms;
-          agents.value = data.agents;
-          if (office3d) {
-            Object.values(data.rooms).forEach((rm) => office3d.createRoom(rm));
-            Object.values(data.agents).forEach((ag) => office3d.ensureAgent(ag, data.rooms));
-          }
-          return;
-        }
+        if (data.team_messages) teamMessages.value = data.team_messages;
+        if (data.proposals) proposals.value = data.proposals;
+        if (data.revenue_entries) revenueEntries.value = data.revenue_entries;
+        if (data.portfolio_apps) portfolioApps.value = data.portfolio_apps;
 
         if (data.type === 'AGENT_UPDATE' && data.agent) {
           agents.value[data.agent.id] = { ...data.agent };
-          if (office3d) office3d.ensureAgent(data.agent, rooms.value);
         }
-
-        if (data.type === 'PARALLEL_SPAWN' && data.subagents) {
-          for (const sub of data.subagents) {
-            agents.value[sub.id] = sub;
-            if (office3d) office3d.ensureAgent(sub, rooms.value);
-          }
-        }
+        syncSceneEntities();
       };
 
       ws.onclose = () => setTimeout(connectWebSocket, 3000);
@@ -313,7 +424,8 @@ createApp({
 
     onMounted(() => {
       office3d = new Office3DScene(canvasContainer.value);
-      office3d.setLightingMood(resolveMood());
+      updateWatClock();
+      clockInterval = setInterval(updateWatClock, 30000);
       animate();
       connectWebSocket();
       window.addEventListener('resize', handleResize);
@@ -321,19 +433,25 @@ createApp({
 
     onUnmounted(() => {
       cancelAnimationFrame(animationFrameId);
+      clearInterval(clockInterval);
       window.removeEventListener('resize', handleResize);
       if (ws) ws.close();
     });
 
     return {
-      canvasContainer, cmdInputRef, activeView, rooms, agents, brain, tasks,
-      selectedRoomId, selectedRoom, selectedAgentId, selectedAgent,
-      commandTarget, commandInput, roomTags, agentPills, lightingLabel,
-      hqPin, promptForPin, isDispatching, toast,
-      totalAgentCount, runningAgentCount, activeRooms,
-      runningTasks, waitingTasks, doneTasks, roomAgentsList, roomRunningCount,
-      cycleLighting, selectRoom, selectAgent, focusCommandOnAgent, clearFocus,
-      sendCommand, spawnParallelSubagents, approveTask,
+      canvasContainer, activeView, rooms, agents, brain, tasks,
+      teamMessages, proposals, revenueEntries, portfolioApps,
+      selectedRoomId, commandTarget, commandInput, teamPostInput,
+      roomTags, agentPills, lightingLabel, hqPin, isDispatching, isPulsing,
+      watClock, toast, editingAgentModal, showRevenueModal, showPortfolioModal,
+      agentForm, revenueForm, portfolioForm,
+      totalAgentCount, runningAgentCount, runningTasks, waitingTasks,
+      pendingProposals, totalPaidRevenue, totalPipelineRevenue,
+      streamARevenue, streamBRevenue, goalPercent,
+      promptForPin, cycleLighting, formatUnixTime,
+      openAgentEditor, saveAgentForm, removeAgent, handleProposal,
+      triggerPulseNow, postDirective, submitRevenue, submitPortfolioApp,
+      sendCommand, approveTask, selectRoom, clearFocus, switchToNeural,
       onPointerDown, onPointerMove, onPointerUp, onWheel,
       onTouchStart, onTouchMove, onTouchEnd
     };
